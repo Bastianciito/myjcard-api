@@ -2,18 +2,62 @@
 
 HTTP API of myjcard, a personal spaced-repetition web app: notes, cards, FSRS and SM-2 scheduling, image and audio media, and an authenticated REST API. Python 3.13 and FastAPI.
 
-Status: skeleton, no application code yet.
+Status: skeleton. It serves `/api/v1/healthz` and `/api/v1/readyz`, logs JSON lines, answers every error as `application/problem+json`, and ships Alembic with an empty baseline revision.
+
+## Requirements
+
+- [`uv`](https://docs.astral.sh/uv/) 0.9 or newer. It installs Python 3.13 itself (`uv python install 3.13`); the system Python is never used.
+- [`just`](https://just.systems) 1.30 or newer.
+- [`pre-commit`](https://pre-commit.com) (`uv tool install pre-commit`).
+- Docker (Docker Desktop or OrbStack) for the integration tests and the image. On macOS the recipes add `/Applications/Docker.app/Contents/Resources/bin` to `PATH`, and the tests use `~/.docker/run/docker.sock` when `/var/run/docker.sock` is absent.
+- The `myjcard-db` test image. Until it is published, build it with `just check` in `myjcard-db`; it is tagged `myjcard-db:test`. Set `MYJCARD_TEST_DB_IMAGE` to use another tag. The integration tests fail, never skip, when the image is missing.
 
 ## Development
 
-Requirements: `git`, [`just`](https://just.systems) and [`pre-commit`](https://pre-commit.com).
-
 ```sh
+cp .env.example .env
+just sync
 just hooks
-just check
+just dev
 ```
 
-`just hooks` installs the `pre-commit` and `commit-msg` git hooks. `just check` runs every local gate.
+`just dev` serves the API on `http://127.0.0.1:8000` with reload. `.env` is ignored by Git; `.env.example` holds only local development values that match `myjcard-db/.env.example`. In production every secret is read from a file in `/run/secrets` named after its variable, for example `/run/secrets/MYJCARD_DATABASE_URL`. A missing or invalid variable stops the process at startup, and the error names the variable without printing its value.
+
+| Variable | Use |
+|----------|-----|
+| `MYJCARD_ENV` | `local`, `ci` or `prod` (required) |
+| `MYJCARD_DATABASE_URL` | `postgresql+asyncpg://` URL of role `myjcard_app` (required) |
+| `MYJCARD_MIGRATIONS_DATABASE_URL` | `postgresql+asyncpg://` URL of role `myjcard_owner`, read only by Alembic |
+| `MYJCARD_PUBLIC_ORIGIN` | Public `https` origin, without path (required) |
+| `MYJCARD_MEDIA_ROOT` | Media directory (required) |
+| `MYJCARD_MEDIA_DELIVERY` | `x-accel` (default) or `direct`, which only `local` accepts |
+| `MYJCARD_LOG_LEVEL` | `debug`, `info` (default), `warning` or `error` |
+| `OTEL_SDK_DISABLED` | `true` disables tracing and metrics; the standard `OTEL_EXPORTER_OTLP_*` variables configure the OTLP gRPC exporter |
+
+## Recipes
+
+| Recipe | Does |
+|--------|------|
+| `just sync` | `uv sync --frozen` |
+| `just dev` | uvicorn with reload on `127.0.0.1:8000` |
+| `just test [args]` | pytest, unit and integration |
+| `just check` | `uv lock --check`, ruff (lint, `ERA001`, format), mypy strict, pytest with coverage (85 % overall, 95 % for `app/domain`), pre-commit hooks |
+| `just openapi` | Writes `openapi.json` without starting a server |
+| `just jobs <cmd>` | Runs `myjcard-jobs` |
+| `just db-revision "msg"` | Autogenerates a revision draft; review it by hand |
+| `just db-upgrade` · `just db-downgrade` | `alembic upgrade head` · `alembic downgrade -1` |
+| `just db-check` | `alembic check` and a single head |
+| `just db-history` | `alembic history --verbose` |
+| `just image` · `just image-check` | Builds `myjcard-api:local` · runs it read-only as uid 10001 and probes `/api/v1/healthz` |
+
+The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postgres of `myjcard-db`. `just check` never touches that Postgres: the tests start their own ephemeral `myjcard-db` container, bound to `127.0.0.1`, and remove it afterwards.
+
+## Conventions
+
+- Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules.
+- Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`.
+- Values that reach SQL arrive typed: declare path and query parameters with `app/api/v1/params.py` types or Pydantic models, so a malformed UUID or integer is a 422 before any database call. Postgres logs a value that fails type input, so raw client text is never bound to a non-text column.
+- Code and configuration carry no comments or docstrings; OpenAPI texts go in `summary=` and `description=`. A test fails on any comment outside one-line `noqa` or `type: ignore` pragmas.
 
 ## Contributing
 
