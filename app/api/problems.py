@@ -1,0 +1,121 @@
+from collections.abc import Mapping, Sequence
+from http import HTTPStatus
+from typing import Any
+
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+from starlette.exceptions import HTTPException
+
+from app.api.context import current_request_id
+
+PROBLEM_MEDIA_TYPE = "application/problem+json"
+STATUS_CODES = {
+    400: "bad_request",
+    401: "unauthorized",
+    403: "forbidden",
+    404: "not_found",
+    405: "method_not_allowed",
+    406: "not_acceptable",
+    409: "conflict",
+    412: "precondition_failed",
+    413: "content_too_large",
+    415: "unsupported_media_type",
+    422: "validation_error",
+    429: "rate_limited",
+    500: "internal_error",
+    503: "service_unavailable",
+}
+
+
+class FieldError(BaseModel):
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
+class Problem(BaseModel):
+    type: str = "about:blank"
+    title: str
+    status: int
+    detail: str | None = None
+    instance: str | None = None
+    code: str
+    errors: list[FieldError] | None = None
+
+
+class ProblemError(Exception):
+    def __init__(self, status: int, code: str, detail: str | None = None) -> None:
+        if status not in HTTPStatus._value2member_map_:
+            raise ValueError(f"unknown HTTP status {status}")
+        super().__init__(code)
+        self.status = status
+        self.code = code
+        self.detail = detail
+
+
+class ProblemResponse(JSONResponse):
+    media_type = PROBLEM_MEDIA_TYPE
+
+
+def _instance() -> str | None:
+    request_id = current_request_id.get()
+    return f"urn:uuid:{request_id}" if request_id else None
+
+
+def problem_response(
+    status: int,
+    code: str,
+    detail: str | None = None,
+    errors: Sequence[FieldError] | None = None,
+    headers: Mapping[str, str] | None = None,
+) -> ProblemResponse:
+    problem = Problem(
+        title=HTTPStatus(status).phrase,
+        status=status,
+        detail=detail,
+        instance=_instance(),
+        code=code,
+        errors=list(errors) if errors is not None else None,
+    )
+    return ProblemResponse(
+        problem.model_dump(exclude_none=True), status_code=status, headers=headers
+    )
+
+
+def code_for_status(status: int) -> str:
+    return STATUS_CODES.get(status, "http_error")
+
+
+async def _http_exception(_: Request, error: Exception) -> ProblemResponse:
+    if not isinstance(error, HTTPException):
+        raise error
+    phrase = HTTPStatus(error.status_code).phrase
+    detail = error.detail if error.status_code < 500 and error.detail != phrase else None
+    return problem_response(
+        error.status_code, code_for_status(error.status_code), detail, headers=error.headers
+    )
+
+
+def _field_error(detail: Mapping[str, Any]) -> FieldError:
+    return FieldError(loc=list(detail["loc"]), msg=str(detail["msg"]), type=str(detail["type"]))
+
+
+async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
+    if not isinstance(error, RequestValidationError):
+        raise error
+    errors = [_field_error(detail) for detail in error.errors()]
+    return problem_response(422, "validation_error", "The request is not valid.", errors)
+
+
+async def _problem_error(_: Request, error: Exception) -> ProblemResponse:
+    if not isinstance(error, ProblemError):
+        raise error
+    return problem_response(error.status, error.code, error.detail)
+
+
+def install_problem_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(HTTPException, _http_exception)
+    app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(ProblemError, _problem_error)

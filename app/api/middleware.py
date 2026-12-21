@@ -1,0 +1,71 @@
+from time import perf_counter
+from uuid import uuid4
+
+import structlog
+from fastapi.routing import iter_route_contexts
+from starlette.applications import Starlette
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from app.api.context import current_request_id
+from app.api.problems import problem_response
+from app.infra.observability.logging import bind_request
+
+REQUEST_ID_HEADER = "X-Request-ID"
+
+logger = structlog.get_logger()
+
+
+def _route_template(scope: Scope) -> str | None:
+    route = scope.get("route")
+    app = scope.get("app")
+    if route is None or not isinstance(app, Starlette):
+        return None
+    for context in iter_route_contexts(app.routes):
+        if context.original_route is route:
+            return context.path_format
+    return None
+
+
+class RequestContextMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request_id = str(uuid4())
+        started_at = perf_counter()
+        response: dict[str, int | None] = {"status": None}
+
+        async def send_with_request_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                response["status"] = message["status"]
+                MutableHeaders(scope=message)[REQUEST_ID_HEADER] = request_id
+            await send(message)
+
+        token = current_request_id.set(request_id)
+        try:
+            with bind_request(request_id):
+                try:
+                    await self.app(scope, receive, send_with_request_id)
+                except Exception:
+                    logger.exception("http.unhandled_exception", http=self._http(scope, None))
+                    if response["status"] is not None:
+                        raise
+                    await problem_response(500, "internal_error")(
+                        scope, receive, send_with_request_id
+                    )
+                finally:
+                    duration_ms = round((perf_counter() - started_at) * 1000)
+                    logger.info(
+                        "http.request",
+                        http={**self._http(scope, response["status"]), "duration_ms": duration_ms},
+                    )
+        finally:
+            current_request_id.reset(token)
+
+    @staticmethod
+    def _http(scope: Scope, status: int | None) -> dict[str, object]:
+        return {"method": scope["method"], "route": _route_template(scope), "status": status}
