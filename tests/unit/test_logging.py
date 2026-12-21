@@ -8,6 +8,7 @@ import pytest
 import structlog
 from app.infra.observability.logging import LogConfig, bind_request, configure_logging
 
+REDACTED_MARK = "[REDACTED]"
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 
 
@@ -169,7 +170,7 @@ def test_ac4_exceptions_are_rendered_and_scrubbed() -> None:
         structlog.get_logger().exception("db.failed")
 
     [line] = lines(stream)
-    assert "RuntimeError" in line["exception"]
+    assert "RuntimeError" in line["extra"]["exception"]
     assert "topsecret" not in json.dumps(line)
 
 
@@ -181,3 +182,109 @@ def test_ac4_principal_is_bound_when_known() -> None:
 
     [line] = lines(stream)
     assert line["principal"] == "user:0193"
+
+
+PASSWORD = "S3cretPw"
+BEARER = "Bearer eyJleakedtoken"
+PAT = "mjc_pat_LeakedPat123"
+DSN = f"postgresql+asyncpg://myjcard_app:{PASSWORD}@db/myjcard"
+SECRETS = (PASSWORD, "eyJleakedtoken", "LeakedPat123")
+
+
+class Holder:
+    def __repr__(self) -> str:
+        return f"Holder({DSN}, {BEARER}, {PAT})"
+
+
+def assert_no_secrets(stream: io.StringIO) -> None:
+    text = stream.getvalue()
+    assert text
+    for secret in SECRETS:
+        assert secret not in text
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        ValueError(f"{DSN} {BEARER} {PAT}"),
+        Holder(),
+        f"{DSN} {BEARER} {PAT}".encode(),
+        {DSN, BEARER, PAT},
+        frozenset({DSN, BEARER, PAT}),
+        (DSN, BEARER, PAT),
+        {"nested": [Holder(), {DSN.encode()}]},
+    ],
+    ids=["exception", "object", "bytes", "set", "frozenset", "tuple", "nested"],
+)
+def test_ac4_non_string_values_are_scrubbed(value: object) -> None:
+    stream = configure()
+
+    structlog.get_logger().warning("auth.failed", error=value)
+
+    assert_no_secrets(stream)
+    json.loads(stream.getvalue())
+
+
+def test_ac4_non_string_mapping_keys_are_scrubbed() -> None:
+    stream = configure()
+
+    structlog.get_logger().info("cache.loaded", entries={DSN: 1, 7: "seven"})
+
+    assert_no_secrets(stream)
+    assert json.loads(stream.getvalue())["extra"]["entries"]["7"] == "seven"
+
+
+def test_ac4_stdlib_records_with_object_arguments_are_scrubbed() -> None:
+    stream = configure()
+
+    logging.getLogger("sqlalchemy.pool").warning("failed: %r", Holder())
+
+    assert_no_secrets(stream)
+
+
+@pytest.mark.parametrize(
+    "key", ["session", "session_id", "credential", "credentials", "private_key", "passphrase"]
+)
+def test_ac4_session_and_credential_keys_are_removed(key: str) -> None:
+    stream = configure()
+
+    structlog.get_logger().info("auth.checked", **{key: "leak-me"})
+
+    assert "leak-me" not in stream.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("text", "leak"),
+    [
+        ("Authorization: Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"),
+        ("authorization=Digest username=x, response=abc123", "abc123"),
+        ("Cookie: __Host-session=abc123; theme=dark", "abc123"),
+        ("Set-Cookie: __Host-session=abc123; Path=/; Secure", "abc123"),
+        ("__Host-session=abc123", "abc123"),
+        ("host=db user=myjcard_app password=S3cretPw dbname=myjcard", "S3cretPw"),
+        ("host=db password='S3cret Pw' dbname=myjcard", "S3cret Pw"),
+        ("postgresql://:S3cretPw@db/myjcard", "S3cretPw"),
+        ("https://h/cb?code=1&access_token=S3cretPw&x=2", "S3cretPw"),
+        ("session_id=S3cretPw", "S3cretPw"),
+    ],
+)
+def test_ac4_header_libpq_and_url_credentials_are_scrubbed(text: str, leak: str) -> None:
+    stream = configure()
+
+    structlog.get_logger().info("client.called", detail=text)
+
+    assert leak not in stream.getvalue()
+    assert REDACTED_MARK in stream.getvalue()
+
+
+def test_ac4_exception_is_reported_under_extra() -> None:
+    stream = configure()
+
+    try:
+        raise RuntimeError("boom")
+    except RuntimeError:
+        structlog.get_logger().exception("db.failed")
+
+    [line] = lines(stream)
+    assert "exception" not in line
+    assert "RuntimeError: boom" in line["extra"]["exception"]

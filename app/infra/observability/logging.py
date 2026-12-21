@@ -17,25 +17,36 @@ SENSITIVE_KEY_PARTS = (
     "cookie",
     "password",
     "passwd",
+    "passphrase",
     "secret",
     "token",
     "api_key",
     "apikey",
+    "session",
+    "credential",
+    "private_key",
 )
 NOTE_CONTENT_KEYS = frozenset({"fields", "note_fields"})
-TOP_LEVEL_KEYS = (
-    "trace_id",
-    "span_id",
-    "request_id",
-    "principal",
-    "http",
-    "exception",
+TOP_LEVEL_KEYS = ("trace_id", "span_id", "request_id", "principal", "http")
+SENSITIVE_NAME = (
+    r"[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api_key|apikey|session|credential"
+    r"|private_key)[\w-]*"
 )
+QUOTED_OR_BARE = r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|[^\s&;,'\"]+"
 SECRET_PATTERNS = (
-    (re.compile(r"(?i)\bbearer\s+[^\s\"',;]+"), f"Bearer {REDACTED}"),
+    (
+        re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n]*"),
+        rf"\g<1>\g<2>{REDACTED}",
+    ),
+    (re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;\\]+"), rf"\g<1> {REDACTED}"),
     (re.compile(r"mjc_pat_[A-Za-z0-9_\-]+"), REDACTED),
-    (re.compile(r"(://[^:/@\s]+:)[^@\s]+@"), rf"\g<1>{REDACTED}@"),
+    (re.compile(r"(://[^:/@\s]*:)[^@\s]+@"), rf"\g<1>{REDACTED}@"),
+    (
+        re.compile(rf"(?i)\b({SENSITIVE_NAME})(\s*=\s*)(?:{QUOTED_OR_BARE})"),
+        rf"\g<1>\g<2>{REDACTED}",
+    ),
 )
+JSON_SCALARS = (bool, int, float, type(None))
 SILENCED_LOGGERS = {
     "sqlalchemy": logging.WARNING,
     "httpx": logging.WARNING,
@@ -66,18 +77,30 @@ def scrub(value: str) -> str:
     return value
 
 
+def _text(value: object) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bytes | bytearray):
+        return bytes(value).decode("utf-8", errors="replace")
+    if isinstance(value, BaseException):
+        return f"{type(value).__name__}: {value}"
+    return repr(value)
+
+
 def redact(value: Any) -> Any:
+    if isinstance(value, JSON_SCALARS):
+        return value
     if isinstance(value, Mapping):
         return {
-            key: redact(item)
+            scrub(_text(key)): redact(item)
             for key, item in value.items()
-            if not (isinstance(key, str) and _is_sensitive(key))
+            if not _is_sensitive(_text(key))
         }
     if isinstance(value, list | tuple):
         return [redact(item) for item in value]
-    if isinstance(value, str):
-        return scrub(value)
-    return value
+    if isinstance(value, set | frozenset):
+        return sorted(scrub(_text(item)) for item in value)
+    return scrub(_text(value))
 
 
 def _add_timestamp(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:

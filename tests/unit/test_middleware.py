@@ -49,5 +49,5 @@ async def test_ac7_failure_after_the_response_started_is_logged_and_propagated(
         await client.get("/stream")
 
     events = {line["event"]: line for line in log_lines(log_stream)}
-    assert "RuntimeError" in events["http.unhandled_exception"]["exception"]
+    assert "RuntimeError" in events["http.unhandled_exception"]["extra"]["exception"]
     assert events["http.request"]["http"]["status"] == 200
