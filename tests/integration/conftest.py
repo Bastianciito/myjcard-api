@@ -1,0 +1,109 @@
+import os
+import secrets
+import time
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+import docker
+import pytest
+from alembic.config import Config
+from docker.errors import DockerException, ImageNotFound
+from testcontainers.core.config import testcontainers_config
+from testcontainers.core.container import DockerContainer
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+IMAGE_VARIABLE = "MYJCARD_TEST_DB_IMAGE"
+LOOPBACK = "127.0.0.1"
+DEFAULT_IMAGE = "myjcard-db:test"
+DESKTOP_SOCKET = Path.home() / ".docker" / "run" / "docker.sock"
+LINUX_SOCKET = Path("/var/run/docker.sock")
+READY_TIMEOUT_SECONDS = 90
+BUILD_HINT = "build it with `just check` in platform/db (myjcard-db) or set {variable}"
+RYUK_IMAGE = (
+    "testcontainers/ryuk:0.8.1"
+    "@sha256:bf3f74a47dee0acda89aba4b2fc9c7fdcf994a084db02a2d06566f07baae022e"
+)
+ROLES = ("postgres", "myjcard_owner", "myjcard_app", "myjcard_ro", "myjcard_backup")
+
+
+@dataclass(frozen=True)
+class DatabaseServer:
+    host: str
+    port: int
+    passwords: dict[str, str]
+
+    def url(self, role: str) -> str:
+        return f"postgresql+asyncpg://{role}:{self.passwords[role]}@{self.host}:{self.port}/myjcard"
+
+
+def _use_docker_desktop_socket() -> None:
+    if "DOCKER_HOST" in os.environ or LINUX_SOCKET.exists() or not DESKTOP_SOCKET.exists():
+        return
+    os.environ["DOCKER_HOST"] = f"unix://{DESKTOP_SOCKET}"
+    os.environ.setdefault("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", str(LINUX_SOCKET))
+
+
+def _require_image(image: str) -> None:
+    try:
+        docker.from_env().images.get(image)
+    except ImageNotFound:
+        pytest.fail(
+            f"database image {image} is missing: " + BUILD_HINT.format(variable=IMAGE_VARIABLE),
+            pytrace=False,
+        )
+    except DockerException as error:
+        pytest.fail(f"Docker is not reachable: {error}", pytrace=False)
+
+
+def _wait_until_ready(container: DockerContainer) -> None:
+    probe = ["pg_isready", "-h", "127.0.0.1", "-U", "myjcard_app", "-d", "myjcard"]
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if container.exec(probe).exit_code == 0:
+            return
+        time.sleep(0.5)
+    pytest.fail("database container did not become ready", pytrace=False)
+
+
+@pytest.fixture(scope="session")
+def database_server() -> Iterator[DatabaseServer]:
+    _use_docker_desktop_socket()
+    testcontainers_config.ryuk_image = RYUK_IMAGE
+    image = os.environ.get(IMAGE_VARIABLE, DEFAULT_IMAGE)
+    _require_image(image)
+    passwords = {role: secrets.token_urlsafe(24) for role in ROLES}
+    container = (
+        DockerContainer(image)
+        .with_env("POSTGRES_PASSWORD", passwords["postgres"])
+        .with_env("MYJCARD_OWNER_PASSWORD", passwords["myjcard_owner"])
+        .with_env("MYJCARD_APP_PASSWORD", passwords["myjcard_app"])
+        .with_env("MYJCARD_RO_PASSWORD", passwords["myjcard_ro"])
+        .with_env("MYJCARD_BACKUP_PASSWORD", passwords["myjcard_backup"])
+        .with_env("PG_ALLOWED_CIDR", "samenet")
+    )
+    cast("dict[str, object]", container.ports)["5432/tcp"] = (LOOPBACK, None)
+    with container:
+        _wait_until_ready(container)
+        yield DatabaseServer(
+            host=LOOPBACK,
+            port=int(container.get_exposed_port(5432)),
+            passwords=passwords,
+        )
+
+
+@pytest.fixture
+def migrations_environment(
+    database_server: DatabaseServer, isolated_environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> DatabaseServer:
+    monkeypatch.setenv("MYJCARD_ENV", "ci")
+    monkeypatch.setenv("MYJCARD_MIGRATIONS_DATABASE_URL", database_server.url("myjcard_owner"))
+    return database_server
+
+
+def alembic_config(script_location: Path | None = None) -> Config:
+    config = Config(str(REPO_ROOT / "alembic.ini"))
+    if script_location is not None:
+        config.set_main_option("script_location", str(script_location))
+    return config
