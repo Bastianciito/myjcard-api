@@ -6,7 +6,7 @@ Status: skeleton. It serves `/api/v1/healthz` and `/api/v1/readyz`, logs JSON li
 
 ## Requirements
 
-- [`uv`](https://docs.astral.sh/uv/) 0.9 or newer. It installs Python 3.13 itself (`uv python install 3.13`); the system Python is never used.
+- [`uv`](https://docs.astral.sh/uv/) 0.11 or newer (it builds the project with its own backend). It installs Python 3.13 itself (`uv python install 3.13`); the system Python is never used.
 - [`just`](https://just.systems) 1.30 or newer.
 - [`pre-commit`](https://pre-commit.com) (`uv tool install pre-commit`).
 - Docker (Docker Desktop or OrbStack) for the integration tests and the image. On macOS the recipes add `/Applications/Docker.app/Contents/Resources/bin` to `PATH`, and the tests use `~/.docker/run/docker.sock` when `/var/run/docker.sock` is absent.

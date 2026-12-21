@@ -40,7 +40,11 @@ def test_ac1_project_is_pinned_to_python_313_with_uv() -> None:
     assert project["project"]["requires-python"] == "==3.13.*"
     assert (REPO_ROOT / ".python-version").read_text().strip() == "3.13"
     uv = project["tool"]["uv"]
-    assert uv["required-version"] == ">=0.9"
+    assert uv["required-version"] == ">=0.11"
+    assert project["build-system"] == {
+        "requires": ["uv_build>=0.11,<0.12"],
+        "build-backend": "uv_build",
+    }
     assert uv["python-preference"] == "only-managed"
     assert uv["exclude-newer"] == "7 days"
     assert "index" not in uv
@@ -77,12 +81,15 @@ def test_ac9_justfile_has_the_recipes_of_the_spec() -> None:
 
     for name, command in expected.items():
         assert any(command in line for line in found[name]), name
+    assert any("alembic heads" in line and "== 1" in line for line in found["db-check"])
 
 
 def test_ac11_check_runs_lock_check_ruff_mypy_and_pytest_with_coverage() -> None:
     found = recipes()
 
     assert found["check"][0] == "check: lock-check lint typecheck coverage precommit"
+    assert "db-check" not in found["check"][0]
+    assert not any("alembic" in line for line in found["check"])
     assert "uv lock --check" in found["lock-check"]
     assert "{{ uv_run }} ruff check ." in found["lint"]
     assert "{{ uv_run }} ruff format --check ." in found["lint"]
