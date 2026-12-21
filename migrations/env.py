@@ -62,7 +62,7 @@ def main() -> None:
             env=settings.env,
             level=settings.log_level,
         ),
-        stream=sys.stderr,
+        stream=sys.stderr if context.is_offline_mode() else sys.stdout,
     )
     url = settings.migrations_database_url.get_secret_value()
     if context.is_offline_mode():

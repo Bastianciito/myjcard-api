@@ -181,3 +181,14 @@ def test_ac8_offline_stdout_is_pure_sql_and_logs_go_to_stderr(
     assert not [line for line in statements if line.lstrip().startswith("{")]
     logged = [json.loads(line) for line in captured.err.splitlines() if line.startswith("{")]
     assert any(line["event"] == "alembic.runtime.migration.log" for line in logged)
+
+
+@pytest.mark.usefixtures("migrations_environment")
+def test_ac8_online_migrations_log_json_to_stdout(capsys: pytest.CaptureFixture[str]) -> None:
+    command.upgrade(alembic_config(), "head")
+
+    captured = capsys.readouterr()
+    logged = [json.loads(line) for line in captured.out.splitlines() if line.strip()]
+    assert any(line["event"] == "alembic.runtime.migration.log" for line in logged)
+    assert all(line["service"] == "myjcard-api" for line in logged)
+    assert captured.err == ""
