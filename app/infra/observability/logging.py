@@ -17,6 +17,7 @@ SENSITIVE_KEY_PARTS = (
     "cookie",
     "password",
     "passwd",
+    "pwd",
     "passphrase",
     "secret",
     "token",
@@ -25,26 +26,26 @@ SENSITIVE_KEY_PARTS = (
     "session",
     "credential",
     "private_key",
+    "input_value",
 )
 NOTE_CONTENT_KEYS = frozenset({"fields", "note_fields"})
 TOP_LEVEL_KEYS = ("trace_id", "span_id", "request_id", "principal", "http")
-SENSITIVE_NAME = (
-    r"[\w-]*(?:password|passwd|pwd|passphrase|secret|token|api_key|apikey|session|credential"
-    r"|private_key)[\w-]*"
+MAX_SCRUB_CHARS = 32_768
+MAX_QUOTED_VALUE_CHARS = 1024
+TRUNCATED = "[TRUNCATED]"
+HEADER_LINE = re.compile(
+    r"(?i)(?<![\w-])((?:proxy-)?authorization|(?:set-)?cookie)(\s*+[:=]\s*+)[^\r\n]*+"
 )
-QUOTED_OR_BARE = r"'(?:[^'\\]|\\.)*'|\"(?:[^\"\\]|\\.)*\"|[^\s&;,'\"]+"
-SECRET_PATTERNS = (
-    (
-        re.compile(r"(?i)\b((?:proxy-)?authorization|(?:set-)?cookie)(\s*[:=]\s*)[^\r\n]*"),
-        rf"\g<1>\g<2>{REDACTED}",
-    ),
-    (re.compile(r"(?i)\b(bearer|basic)\s+[^\s\"',;\\]+"), rf"\g<1> {REDACTED}"),
-    (re.compile(r"mjc_pat_[A-Za-z0-9_\-]+"), REDACTED),
-    (re.compile(r"(://[^:/@\s]*:)[^@\s]+@"), rf"\g<1>{REDACTED}@"),
-    (
-        re.compile(rf"(?i)\b({SENSITIVE_NAME})(\s*=\s*)(?:{QUOTED_OR_BARE})"),
-        rf"\g<1>\g<2>{REDACTED}",
-    ),
+VALIDATION_INPUT = re.compile(r"(input_value=)(?:[^,\n]++|,(?! input_type=))*+")
+URL_CREDENTIALS = re.compile(r"(://[^\s/?#@:]*+:)[^\s/?#]*@")
+PERSONAL_ACCESS_TOKEN = re.compile(r"mjc_pat_[A-Za-z0-9_\-]++")
+AUTH_SCHEME = re.compile(r"(?<![\w-])((?i:bearer)|Basic|Digest)\s++[^\s\"',;\\]++")
+ASSIGNMENT = re.compile(
+    r"(?<![\w-])([\"']?+)([A-Za-z_][\w-]*+)\1(\s*+[:=]\s*+)"
+    rf"(\"(?:[^\"\\\n]|\\.){{0,{MAX_QUOTED_VALUE_CHARS}}}+\""
+    rf"|'(?:[^'\\\n]|\\.){{0,{MAX_QUOTED_VALUE_CHARS}}}+'"
+    r"|[\"'][^\s\"'\\]++"
+    r"|[^\s&;,'\"{}\[\]()]++)"
 )
 JSON_SCALARS = (bool, int, float, type(None))
 SILENCED_LOGGERS = {
@@ -71,10 +72,40 @@ def _is_sensitive(key: str) -> bool:
     )
 
 
+def _masked_value(value: str) -> str:
+    opening = value[0]
+    if opening not in "\"'":
+        return REDACTED
+    closed = len(value) > 1 and value.endswith(opening)
+    return f"{opening}{REDACTED}{opening if closed else ''}"
+
+
+def _mask_assignment(match: re.Match[str]) -> str:
+    quote, name, separator, value = match.groups()
+    if not _is_sensitive(name):
+        return match.group(0)
+    return f"{quote}{name}{quote}{separator}{_masked_value(value)}"
+
+
+def mask_secrets(value: str) -> str:
+    value = HEADER_LINE.sub(rf"\g<1>\g<2>{REDACTED}", value)
+    value = VALIDATION_INPUT.sub(rf"\g<1>{REDACTED}", value)
+    value = URL_CREDENTIALS.sub(rf"\g<1>{REDACTED}@", value)
+    value = PERSONAL_ACCESS_TOKEN.sub(REDACTED, value)
+    value = AUTH_SCHEME.sub(rf"\g<1> {REDACTED}", value)
+    return ASSIGNMENT.sub(_mask_assignment, value)
+
+
+def _truncated(value: str) -> str:
+    if len(value) <= MAX_SCRUB_CHARS:
+        return value
+    head = value[:MAX_SCRUB_CHARS]
+    cut = max(head.rfind(separator) for separator in (" ", "\n", "\t", "\r"))
+    return head[: cut + 1] + TRUNCATED
+
+
 def scrub(value: str) -> str:
-    for pattern, replacement in SECRET_PATTERNS:
-        value = pattern.sub(replacement, value)
-    return value
+    return mask_secrets(_truncated(value))
 
 
 def _text(value: object) -> str:
