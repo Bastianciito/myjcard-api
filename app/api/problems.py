@@ -47,8 +47,10 @@ class Problem(BaseModel):
 
 class ProblemError(Exception):
     def __init__(self, status: int, code: str, detail: str | None = None) -> None:
-        if status not in HTTPStatus._value2member_map_:
-            raise ValueError(f"unknown HTTP status {status}")
+        try:
+            HTTPStatus(status)
+        except ValueError:
+            raise ValueError(f"unknown HTTP status {status}") from None
         super().__init__(code)
         self.status = status
         self.code = code
@@ -88,11 +90,16 @@ def code_for_status(status: int) -> str:
     return STATUS_CODES.get(status, "http_error")
 
 
+def _client_detail(status: int, detail: object) -> str | None:
+    if status >= 500 or not isinstance(detail, str) or detail == HTTPStatus(status).phrase:
+        return None
+    return detail
+
+
 async def _http_exception(_: Request, error: Exception) -> ProblemResponse:
     if not isinstance(error, HTTPException):
         raise error
-    phrase = HTTPStatus(error.status_code).phrase
-    detail = error.detail if error.status_code < 500 and error.detail != phrase else None
+    detail = _client_detail(error.status_code, error.detail)
     return problem_response(
         error.status_code, code_for_status(error.status_code), detail, headers=error.headers
     )

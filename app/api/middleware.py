@@ -9,7 +9,6 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.context import current_request_id
 from app.api.problems import problem_response
-from app.infra.observability.logging import bind_request
 
 REQUEST_ID_HEADER = "X-Request-ID"
 
@@ -47,7 +46,7 @@ class RequestContextMiddleware:
 
         token = current_request_id.set(request_id)
         try:
-            with bind_request(request_id):
+            with structlog.contextvars.bound_contextvars(request_id=request_id):
                 try:
                     await self.app(scope, receive, send_with_request_id)
                 except Exception:

@@ -1,4 +1,5 @@
 import io
+import threading
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -9,6 +10,7 @@ from app.config import Settings, SettingsError
 from app.main import build_api, create_app
 from app.version import SERVICE_NAME, SERVICE_VERSION
 from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.conftest import log_lines, serve
 
@@ -128,11 +130,85 @@ async def test_ac7_incoming_request_id_is_not_trusted(client: httpx.AsyncClient)
 
 
 async def test_ac2_lifespan_disposes_the_engine(
-    settings: Settings, log_stream: io.StringIO
+    settings: Settings, log_stream: io.StringIO, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    disposed: list[AsyncEngine] = []
+    original = AsyncEngine.dispose
+
+    async def spy(engine: AsyncEngine, *, close: bool = True) -> None:
+        disposed.append(engine)
+        await original(engine, close=close)
+
+    monkeypatch.setattr(AsyncEngine, "dispose", spy)
     app = create_app(settings)
     async with serve(app) as http:
         await http.get("/api/v1/readyz")
+        assert disposed == []
 
-    assert app.state.engine.pool.checkedout() == 0
+    assert disposed == [app.state.engine]
     assert app.state.telemetry is None
+
+
+class TelemetrySpy:
+    def __init__(self, error: Exception | None = None) -> None:
+        self.calls = 0
+        self.error = error
+
+    def shutdown(self) -> None:
+        self.calls += 1
+        if self.error is not None:
+            raise self.error
+
+
+async def test_ac2_failing_dispose_still_shuts_telemetry_down(
+    settings: Settings, log_stream: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def broken(engine: AsyncEngine, *, close: bool = True) -> None:
+        raise OSError("postgresql://u:S3cretPw@h/db")
+
+    monkeypatch.setattr(AsyncEngine, "dispose", broken)
+    app = create_app(settings)
+    telemetry = TelemetrySpy()
+    app.state.telemetry = telemetry
+
+    async with serve(app):
+        pass
+
+    assert telemetry.calls == 1
+    failures = [line for line in log_lines(log_stream) if line["event"] == "app.shutdown_failed"]
+    assert [line["extra"] for line in failures] == [{"step": "engine", "error": "OSError"}]
+    assert "S3cretPw" not in log_stream.getvalue()
+    assert log_lines(log_stream)[-1]["event"] == "app.stopped"
+
+
+async def test_ac2_failing_telemetry_shutdown_is_logged_and_does_not_raise(
+    settings: Settings, log_stream: io.StringIO
+) -> None:
+    app = create_app(settings)
+    app.state.telemetry = TelemetrySpy(RuntimeError("flush failed"))
+
+    async with serve(app):
+        pass
+
+    failures = [line for line in log_lines(log_stream) if line["event"] == "app.shutdown_failed"]
+    assert [line["extra"] for line in failures] == [{"step": "telemetry", "error": "RuntimeError"}]
+
+
+async def test_ac2_telemetry_shutdown_runs_off_the_event_loop(
+    settings: Settings, log_stream: io.StringIO
+) -> None:
+    loop_thread = threading.get_ident()
+    seen: list[int] = []
+
+    class Recorder:
+        def shutdown(self) -> None:
+            seen.append(threading.get_ident())
+
+    app = create_app(settings)
+    app.state.telemetry = Recorder()
+
+    async with serve(app):
+        pass
+
+    assert len(seen) == 1
+    assert seen[0] != loop_thread

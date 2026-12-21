@@ -4,7 +4,7 @@ from typing import Annotated
 import httpx
 import pytest
 from app.api.problems import ProblemError
-from fastapi import APIRouter, Body, FastAPI
+from fastapi import APIRouter, Body, FastAPI, HTTPException
 
 from tests.conftest import log_lines
 
@@ -24,6 +24,14 @@ def failing_client(app: FastAPI, client: httpx.AsyncClient) -> httpx.AsyncClient
     @router.get("/conflict")
     async def conflict() -> None:
         raise ProblemError(409, "duplicate_note", "A note with this content already exists.")
+
+    @router.get("/structured/{kind}")
+    async def structured(kind: str) -> None:
+        details: dict[str, object] = {
+            "dict": {"reason": "structured-secret"},
+            "list": ["structured-secret"],
+        }
+        raise HTTPException(status_code=409, detail=details[kind])
 
     @router.post("/echo")
     async def echo(count: Annotated[int, Body(embed=True)]) -> int:
@@ -111,7 +119,7 @@ async def test_ac7_unhandled_exception_is_an_opaque_internal_error(
     events = {line["event"]: line for line in log_lines(log_stream)}
     failure = events["http.unhandled_exception"]
     assert failure["request_id"] == response.headers["x-request-id"]
-    assert "RuntimeError" in failure["exception"]
+    assert "RuntimeError" in failure["extra"]["exception"]
     assert "pw@" not in log_stream.getvalue()
     assert events["http.request"]["http"]["status"] == 500
     assert events["http.request"]["http"]["route"] == "/boom/{item}"
@@ -120,3 +128,24 @@ async def test_ac7_unhandled_exception_is_an_opaque_internal_error(
 async def test_ac7_problem_error_rejects_unknown_status() -> None:
     with pytest.raises(ValueError, match="999"):
         ProblemError(999, "nonsense")
+
+
+@pytest.mark.parametrize("kind", ["dict", "list"])
+async def test_ac7_structured_http_exception_detail_is_a_problem_of_its_status(
+    failing_client: httpx.AsyncClient, log_stream: io.StringIO, kind: str
+) -> None:
+    response = await failing_client.get(f"/structured/{kind}")
+
+    assert response.status_code == 409
+    body = response.json()
+    assert_problem(dict(response.headers), body, 409)
+    assert body["code"] == "conflict"
+    assert "detail" not in body
+    assert "structured-secret" not in response.text
+    assert "structured-secret" not in log_stream.getvalue()
+
+
+@pytest.mark.parametrize("status", [0, 99, 600, 999])
+async def test_ac7_problem_error_rejects_statuses_outside_http(status: int) -> None:
+    with pytest.raises(ValueError, match=str(status)):
+        ProblemError(status, "nonsense")

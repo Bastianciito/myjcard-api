@@ -86,7 +86,15 @@ def test_ac3_media_delivery_defaults_to_x_accel(
 
 @pytest.mark.parametrize(
     "origin",
-    ["http://localhost:3000", "https://localhost:3000/app", "https://", "localhost:3000"],
+    [
+        "http://localhost:3000",
+        "https://localhost:3000/app",
+        "https://",
+        "localhost:3000",
+        "https://user:S3cretPw@localhost:3000",
+        "https://user@localhost:3000",
+        "https://localhost:3000?x=1",
+    ],
 )
 def test_ac3_public_origin_must_be_a_bare_https_origin(
     local_environment: Path, monkeypatch: pytest.MonkeyPatch, origin: str
@@ -97,6 +105,7 @@ def test_ac3_public_origin_must_be_a_bare_https_origin(
         load_settings(secrets_dir=local_environment / "absent")
 
     assert "MYJCARD_PUBLIC_ORIGIN" in str(raised.value)
+    assert "S3cretPw" not in str(raised.value)
 
 
 def test_ac3_database_url_must_use_asyncpg(

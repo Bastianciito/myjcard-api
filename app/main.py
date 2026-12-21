@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import structlog
@@ -16,16 +17,31 @@ from app.version import SERVICE_NAME, SERVICE_VERSION
 logger = structlog.get_logger()
 
 
+async def _shutdown_step(step: str, action: Callable[[], Awaitable[object]]) -> None:
+    try:
+        await action()
+    except Exception as error:  # noqa: BLE001
+        logger.warning("app.shutdown_failed", step=step, error=type(error).__name__)
+
+
+async def _dispose_engine(app: FastAPI) -> None:
+    await app.state.engine.dispose()
+
+
+async def _shutdown_telemetry(app: FastAPI) -> None:
+    telemetry: Telemetry | None = app.state.telemetry
+    if telemetry is not None:
+        await asyncio.to_thread(telemetry.shutdown)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     logger.info("app.started")
     try:
         yield
     finally:
-        await app.state.engine.dispose()
-        telemetry: Telemetry | None = app.state.telemetry
-        if telemetry is not None:
-            telemetry.shutdown()
+        await _shutdown_step("engine", lambda: _dispose_engine(app))
+        await _shutdown_step("telemetry", lambda: _shutdown_telemetry(app))
         logger.info("app.stopped")
 
 

@@ -50,9 +50,9 @@ class Settings(BaseSettings):
     @classmethod
     def _public_origin_is_bare_https_origin(cls, value: str) -> str:
         parts = urlsplit(value)
-        bare = not (parts.path or parts.query or parts.fragment)
+        bare = not (parts.path or parts.query or parts.fragment or "@" in parts.netloc)
         if parts.scheme != "https" or not parts.hostname or not bare:
-            raise ValueError("must be an https origin without path")
+            raise ValueError("must be an https origin without credentials or path")
         return value
 
     @model_validator(mode="after")
