@@ -1,9 +1,16 @@
 CLAUDE.md
 .claude/
+CLAUDE.local.md
+.mcp.json
 .env
 .env.*
 !.env.example
 .DS_Store
+.envrc
+*.pem
+*.key
+age.key
+*.agekey
 .venv/
 __pycache__/
 *.py[cod]
