@@ -1,3 +1,4 @@
+import os
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,8 @@ from app.version import SERVICE_NAME, SERVICE_VERSION
 URL_ATTRIBUTES = ("http.url", "url.full")
 TARGET_ATTRIBUTE = "http.target"
 QUERY_ATTRIBUTE = "url.query"
+SEMCONV_STABILITY_OPT_IN = "OTEL_SEMCONV_STABILITY_OPT_IN"
+STABLE_HTTP_SEMCONV = "http"
 
 logger = structlog.get_logger()
 
@@ -88,6 +91,7 @@ def configure_telemetry(
 ) -> Telemetry | None:
     if settings.otel_sdk_disabled:
         return None
+    os.environ[SEMCONV_STABILITY_OPT_IN] = STABLE_HTTP_SEMCONV
     resource = Resource.create(
         {
             "service.name": SERVICE_NAME,

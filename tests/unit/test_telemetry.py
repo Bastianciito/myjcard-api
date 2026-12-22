@@ -1,4 +1,5 @@
 import io
+import os
 
 import pytest
 from app import main
@@ -10,15 +11,19 @@ from app.infra.observability.telemetry import (
     configure_telemetry,
     otlp_metric_reader,
     otlp_span_processor,
+    sanitize_server_span,
     without_query_or_userinfo,
 )
 from app.version import SERVICE_NAME, SERVICE_VERSION
 from fastapi import FastAPI
+from opentelemetry.instrumentation._semconv import _OpenTelemetrySemanticConventionStability
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.trace import INVALID_SPAN
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.conftest import log_lines, serve
@@ -29,6 +34,10 @@ pytestmark = pytest.mark.anyio
 @pytest.fixture
 def enabled_settings(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.delenv("OTEL_SDK_DISABLED")
+    monkeypatch.setenv("OTEL_SEMCONV_STABILITY_OPT_IN", "")
+    stability = _OpenTelemetrySemanticConventionStability
+    monkeypatch.setattr(stability, "_initialized", False)
+    monkeypatch.setattr(stability, "_OTEL_SEMCONV_STABILITY_SIGNAL_MAPPING", {})
     return settings.model_copy(update={"otel_sdk_disabled": False})
 
 
@@ -167,8 +176,42 @@ async def test_ac5_span_urls_carry_neither_query_nor_userinfo(
     assert "TOK123" not in exported
     server = next(span for span in exporter.get_finished_spans() if span.parent is None)
     attributes = server.attributes or {}
-    assert attributes["http.url"] == "http://testserver/api/v1/healthz"
-    assert attributes["http.target"] == "/api/v1/healthz"
+    assert attributes["url.path"] == "/api/v1/healthz"
+    assert attributes.get("url.query", "") == ""
+    assert "http.url" not in attributes
+    assert "http.target" not in attributes
+
+
+def test_ac5_server_span_hook_also_sanitises_the_legacy_url_attributes(
+    exporter: InMemorySpanExporter,
+) -> None:
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    span = provider.get_tracer("test").start_span(
+        "GET /x",
+        attributes={
+            "http.url": "https://u:S3cretPw@h/x?q=CARDTEXT",
+            "url.full": "https://h/x?q=CARDTEXT",
+            "http.target": "/x?q=CARDTEXT",
+            "url.query": "q=CARDTEXT",
+        },
+    )
+
+    sanitize_server_span(span, {"path": "/x"})
+    span.end()
+
+    [finished] = exporter.get_finished_spans()
+    assert dict(finished.attributes or {}) == {
+        "http.url": "https://h/x",
+        "url.full": "https://h/x",
+        "http.target": "/x",
+        "url.query": "",
+    }
+    provider.shutdown()
+
+
+def test_ac5_server_span_hook_ignores_spans_that_are_not_recording() -> None:
+    sanitize_server_span(INVALID_SPAN, {"path": "/x"})
 
 
 def test_ac5_url_sanitiser_drops_userinfo_query_and_fragment() -> None:
@@ -215,3 +258,36 @@ def test_ac5_telemetry_shutdown_steps_run_independently(
     ]
     assert [line["extra"] for line in failures] == [{"step": "sqlalchemy", "error": "RuntimeError"}]
     SQLAlchemyInstrumentor().uninstrument()
+
+
+def exported_metrics(reader: InMemoryMetricReader) -> dict[str, tuple[str, set[str]]]:
+    data = reader.get_metrics_data()
+    assert data is not None
+    return {
+        metric.name: (
+            metric.unit or "",
+            {key for point in metric.data.data_points for key in (point.attributes or {})},
+        )
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+    }
+
+
+async def test_ac9_http_server_metrics_use_the_stable_names_of_the_spec(
+    instrumented: FastAPI, metric_reader: InMemoryMetricReader
+) -> None:
+    async with serve(instrumented) as http:
+        await http.get("/api/v1/healthz")
+        metrics = exported_metrics(metric_reader)
+
+    assert "http.server.duration" not in metrics
+    unit, attributes = metrics["http.server.request.duration"]
+    assert unit == "s"
+    assert {"http.route", "http.request.method", "http.response.status_code"} <= attributes
+
+
+async def test_ac9_telemetry_opts_in_to_the_stable_http_semantic_conventions(
+    instrumented: FastAPI,
+) -> None:
+    assert os.environ["OTEL_SEMCONV_STABILITY_OPT_IN"] == "http"
