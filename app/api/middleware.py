@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from time import perf_counter
 from uuid import uuid4
 
@@ -26,15 +27,21 @@ def _route_template(scope: Scope) -> str | None:
     return None
 
 
+def _never(_: Scope) -> bool:
+    return False
+
+
 class RequestContextMiddleware:
-    def __init__(self, app: ASGIApp) -> None:
+    def __init__(self, app: ASGIApp, *, unlogged: Callable[[Scope], bool] = _never) -> None:
         self.app = app
+        self.unlogged = unlogged
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
         request_id = str(uuid4())
+        logged = not self.unlogged(scope)
         started_at = perf_counter()
         response: dict[str, int | None] = {"status": None}
 
@@ -57,11 +64,15 @@ class RequestContextMiddleware:
                         scope, receive, send_with_request_id
                     )
                 finally:
-                    duration_ms = round((perf_counter() - started_at) * 1000)
-                    logger.info(
-                        "http.request",
-                        http={**self._http(scope, response["status"]), "duration_ms": duration_ms},
-                    )
+                    if logged:
+                        duration_ms = round((perf_counter() - started_at) * 1000)
+                        logger.info(
+                            "http.request",
+                            http={
+                                **self._http(scope, response["status"]),
+                                "duration_ms": duration_ms,
+                            },
+                        )
         finally:
             current_request_id.reset(token)
 

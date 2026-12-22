@@ -403,3 +403,23 @@ def test_ac12_sensitive_name_set_matches_the_web_list() -> None:
         "inputvalue",
     )
     assert sorted(NOTE_CONTENT_NAMES) == ["fields", "notefields"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"msg": "{\\"credentials\\": [\\"EscCut1\\", \\"EscCut2", "n": 1}',
+        '{"msg": "{\\"credentials\\": [EscCut1, EscCut2", "n": 1}',
+    ],
+    ids=["inside_a_string", "between_items"],
+)
+def test_ac8_escaped_list_cut_by_its_enclosing_string_is_masked_to_the_cut(text: str) -> None:
+    scrubbed = scrub(text)
+
+    assert "EscCut1" not in scrubbed
+    assert "EscCut2" not in scrubbed
+    assert json.loads(scrubbed)["n"] == 1
+
+
+def test_ac8_empty_userinfo_is_kept() -> None:
+    assert scrub("ssh://@host/repo") == "ssh://@host/repo"
