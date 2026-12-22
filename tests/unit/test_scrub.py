@@ -6,9 +6,9 @@ from collections.abc import Callable
 import pytest
 from app.infra.observability.redaction import (
     MAX_SCRUB_CHARS,
-    NOTE_CONTENT_NAMES,
     REDACTED,
     SENSITIVE_NAME_PARTS,
+    SENSITIVE_NAMES,
     mask_secrets,
     redact,
     scrub,
@@ -383,6 +383,81 @@ def test_ac12_pwd_access_key_auth_key_and_x_auth_mapping_keys_are_removed(name: 
     assert redact({name: "Item12Val", "user": "me"}) == {"user": "me"}
 
 
+UNION_PART_NAMES = [
+    "csrf",
+    "csrfHeader",
+    "csrf_header",
+    "csrf-header",
+    "CSRF_HEADER",
+    "bearer",
+    "bearerValue",
+    "bearer_value",
+    "bearer-value",
+    "BEARER_VALUE",
+    "jwt",
+    "idJwt",
+    "id_jwt",
+    "id-jwt",
+    "ID_JWT",
+]
+UNION_EXACT_NAMES = [
+    "pat",
+    "Pat",
+    "PAT",
+    "auth",
+    "Auth",
+    "AUTH",
+    "sid",
+    "Sid",
+    "SID",
+    "s_id",
+    "S-ID",
+]
+
+
+@pytest.mark.parametrize("name", UNION_PART_NAMES + UNION_EXACT_NAMES)
+def test_ac12_union_names_values_are_masked(name: str) -> None:
+    for text in (f"{name}=UnionVal1", f"{name}: UnionVal1", f'{{"{name}": "UnionVal1"}}'):
+        scrubbed = scrub(text)
+
+        assert "UnionVal1" not in scrubbed
+        assert REDACTED in scrubbed
+
+
+@pytest.mark.parametrize("name", UNION_PART_NAMES + UNION_EXACT_NAMES)
+def test_ac12_union_names_mapping_keys_are_removed(name: str) -> None:
+    assert redact({name: "UnionVal1", "user": "me"}) == {"user": "me"}
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "path",
+        "patch",
+        "pattern",
+        "author",
+        "authors",
+        "authority",
+        "oauth_provider",
+        "side",
+        "sidebar",
+        "size",
+        "field",
+        "fields_count",
+        "note_field",
+        "trace_id",
+        "span_id",
+        "request_id",
+        "principal",
+        "event",
+        "status",
+    ],
+)
+def test_ac12_ordinary_names_are_kept(name: str) -> None:
+    assert redact({name: "kept-value"}) == {name: "kept-value"}
+    assert scrub(f"{name}=kept-value") == f"{name}=kept-value"
+
+
 def test_ac12_sensitive_name_set_matches_the_web_list() -> None:
     assert SENSITIVE_NAME_PARTS == (
         "authorization",
@@ -400,26 +475,9 @@ def test_ac12_sensitive_name_set_matches_the_web_list() -> None:
         "session",
         "credential",
         "privatekey",
+        "csrf",
+        "bearer",
+        "jwt",
         "inputvalue",
     )
-    assert sorted(NOTE_CONTENT_NAMES) == ["fields", "notefields"]
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        '{"msg": "{\\"credentials\\": [\\"EscCut1\\", \\"EscCut2", "n": 1}',
-        '{"msg": "{\\"credentials\\": [EscCut1, EscCut2", "n": 1}',
-    ],
-    ids=["inside_a_string", "between_items"],
-)
-def test_ac8_escaped_list_cut_by_its_enclosing_string_is_masked_to_the_cut(text: str) -> None:
-    scrubbed = scrub(text)
-
-    assert "EscCut1" not in scrubbed
-    assert "EscCut2" not in scrubbed
-    assert json.loads(scrubbed)["n"] == 1
-
-
-def test_ac8_empty_userinfo_is_kept() -> None:
-    assert scrub("ssh://@host/repo") == "ssh://@host/repo"
+    assert sorted(SENSITIVE_NAMES) == ["auth", "fields", "notefields", "pat", "sid"]

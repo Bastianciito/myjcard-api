@@ -21,9 +21,12 @@ SENSITIVE_NAME_PARTS = (
     "session",
     "credential",
     "privatekey",
+    "csrf",
+    "bearer",
+    "jwt",
     "inputvalue",
 )
-NOTE_CONTENT_NAMES = frozenset({"fields", "notefields"})
+SENSITIVE_NAMES = frozenset({"pat", "auth", "sid", "fields", "notefields"})
 VALIDATION_INPUT = "input_value="
 VALIDATION_TYPE = ", input_type="
 QUOTES = "\"'"
@@ -52,9 +55,7 @@ def _normalized_name(name: str) -> str:
 
 def is_sensitive(name: str) -> bool:
     normalized = _normalized_name(name)
-    return normalized in NOTE_CONTENT_NAMES or any(
-        part in normalized for part in SENSITIVE_NAME_PARTS
-    )
+    return normalized in SENSITIVE_NAMES or any(part in normalized for part in SENSITIVE_NAME_PARTS)
 
 
 def _line_end(text: str, start: int) -> int:
