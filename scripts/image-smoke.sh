@@ -4,6 +4,8 @@ set -euo pipefail
 image="${1:?usage: scripts/image-smoke.sh IMAGE}"
 name="myjcard-api-smoke-$$"
 healthz='import sys, urllib.request; sys.exit(urllib.request.urlopen("http://127.0.0.1:8000/api/v1/healthz", timeout=2).status != 200)'
+no_installer='import importlib.util, sys; sys.exit(any(map(importlib.util.find_spec, ("pip", "ensurepip"))))'
+installer_paths=('(' -name pip -o -name 'pip[0-9-]*' -o -name ensurepip ')')
 
 cleanup() {
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
@@ -14,6 +16,12 @@ fail() {
   printf 'image smoke test failed: %s\n' "$1" >&2
   docker logs "$name" >&2 || true
   exit 1
+}
+
+find_as_root() {
+  docker run --rm --user 0:0 --network none \
+    --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true \
+    --entrypoint find "$image" / -xdev "$@" -print
 }
 
 docker run --detach --name "$name" \
@@ -38,6 +46,13 @@ docker exec "$name" python -c "$healthz" || fail "/api/v1/healthz did not answer
   fail "root filesystem is writable"
 docker exec "$name" sh -c '! touch /app/probe 2>/dev/null' || fail "/app is writable"
 docker exec "$name" sh -c '! command -v uv' >/dev/null || fail "uv is present in the runtime image"
+for python in /usr/local/bin/python /app/.venv/bin/python; do
+  docker exec "$name" "$python" -c "$no_installer" || fail "$python can import pip or ensurepip"
+done
+installer_files="$(find_as_root "${installer_paths[@]}")" || fail "could not search for pip files"
+[[ -z "$installer_files" ]] || fail "pip files are present: $installer_files"
+set_id_files="$(find_as_root -perm /6000)" || fail "could not search for setuid and setgid bits"
+[[ -z "$set_id_files" ]] || fail "setuid or setgid bits are present: $set_id_files"
 docker exec "$name" ffmpeg -version >/dev/null || fail "ffmpeg is missing"
 docker exec "$name" ffprobe -version >/dev/null || fail "ffprobe is missing"
 docker exec "$name" alembic --help >/dev/null || fail "alembic is missing for the migrate container"

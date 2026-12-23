@@ -22,7 +22,11 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 myjcard \
  && useradd --system --uid 10001 --gid 10001 --home-dir /nonexistent --no-create-home \
-    --shell /usr/sbin/nologin myjcard
+    --shell /usr/sbin/nologin myjcard \
+ && rm -rf /usr/local/bin/pip* \
+    /usr/local/lib/python3.13/ensurepip \
+    /usr/local/lib/python3.13/site-packages/pip* \
+ && find / -xdev -perm /6000 -exec chmod ug-s {} +
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
