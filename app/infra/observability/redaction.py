@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.infra.observability.assignments import mask_assignments
+from app.infra.observability.exceptions import exception_message
 from app.infra.observability.json_documents import is_json_document, mask_json_document
 from app.infra.observability.sensitive_names import REDACTED, is_sensitive
 
@@ -18,6 +19,7 @@ PERSONAL_ACCESS_TOKEN = re.compile(r"mjc_pat_[A-Za-z0-9_\-]++")
 AUTH_SCHEME = re.compile(r"(?<![\w-])((?i:bearer)|Basic|Digest)\s++[^\s\"',;\\]++")
 WHITESPACE = re.compile(r"\s")
 LINE_BREAK = re.compile(r"[\r\n]")
+POSTGRES_DETAIL = re.compile(r"DETAIL:\s*+(?!\[REDACTED\])")
 JSON_SCALARS = (bool, int, float, type(None))
 
 
@@ -29,6 +31,11 @@ def _line_end(text: str, start: int) -> int:
 def _token_end(text: str, start: int) -> int:
     match = WHITESPACE.search(text, start)
     return match.start() if match else len(text)
+
+
+def _mask_postgres_detail(text: str) -> str:
+    match = POSTGRES_DETAIL.search(text)
+    return f"{text[: match.end()]}{REDACTED}" if match else text
 
 
 def _mask_validation_inputs(text: str) -> str:
@@ -70,6 +77,7 @@ def _mask_url_credentials(text: str) -> str:
 def mask_secrets(value: str, *, truncated: bool = False) -> str:
     if is_json_document(value):
         return mask_json_document(value, mask_secrets)
+    value = _mask_postgres_detail(value)
     value = HEADER_LINE.sub(rf"\g<1>\g<2>{REDACTED}", value)
     value = _mask_validation_inputs(value)
     value = _mask_url_credentials(value)
@@ -92,7 +100,7 @@ def _text(value: object) -> str:
     if isinstance(value, bytes | bytearray):
         return bytes(value).decode("utf-8", errors="replace")
     if isinstance(value, BaseException):
-        return f"{type(value).__name__}: {value}"
+        return exception_message(value)
     return repr(value)
 
 

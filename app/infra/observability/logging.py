@@ -10,6 +10,7 @@ import structlog
 from opentelemetry import trace
 from structlog.typing import EventDict, Processor, WrappedLogger
 
+from app.infra.observability.exceptions import render_exception
 from app.infra.observability.redaction import redact
 
 TOP_LEVEL_KEYS = ("trace_id", "span_id", "request_id", "principal", "http")
@@ -92,7 +93,7 @@ def _formatter(config: LogConfig) -> structlog.stdlib.ProcessorFormatter:
         foreign_pre_chain=[_name_foreign_event, *_shared_processors()],
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
-            structlog.processors.format_exc_info,
+            structlog.processors.ExceptionRenderer(render_exception),
             _redact_event,
             _shaper(config),
             structlog.processors.JSONRenderer(),

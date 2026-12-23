@@ -124,6 +124,7 @@ def test_ac8_masking_an_already_masked_text_changes_nothing() -> None:
         {"detail": 'password="Json1 Json2', "n": 3},
         {"detail": repr(json.dumps({"password": 'a"b Json1'})), "n": 3},
         {"detail": "Authorization: Digest Json1, Json2", "n": 3},
+        {"detail": 'DETAIL:  Key (x)=("Json1") exists', "n": 3},
         {"token": 1, "secret": None, "credentials": {"a": ["Json1"]}, "n": 3},
         [{"token": -1.5e3}, {"n": 3}, "password=Json1"],
     ],

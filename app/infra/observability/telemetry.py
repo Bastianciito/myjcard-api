@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings
 from app.infra.observability.probes import is_container_probe
+from app.infra.observability.span_redaction import RedactingSpanProcessor
 from app.version import SERVICE_NAME, SERVICE_VERSION
 
 URL_ATTRIBUTES = ("http.url", "url.full")
@@ -154,7 +155,9 @@ def configure_telemetry(
     tracer_provider = TracerProvider(
         resource=resource, sampler=ContainerProbeSampler(ParentBased(ALWAYS_ON))
     )
-    tracer_provider.add_span_processor(span_processor or otlp_span_processor())
+    tracer_provider.add_span_processor(
+        RedactingSpanProcessor(span_processor or otlp_span_processor())
+    )
     meter_provider = MeterProvider(
         resource=resource, metric_readers=[metric_reader or otlp_metric_reader()]
     )
