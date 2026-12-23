@@ -8,7 +8,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.responses import StreamingResponse
 from starlette.types import Message, Receive, Scope, Send
 
-from tests.conftest import log_lines
+from tests.conftest import LOOPBACK_CLIENT, log_lines, serve
 
 pytestmark = pytest.mark.anyio
 
@@ -51,3 +51,22 @@ async def test_ac7_failure_after_the_response_started_is_logged_and_propagated(
     events = {line["event"]: line for line in log_lines(log_stream)}
     assert "RuntimeError" in events["http.unhandled_exception"]["extra"]["exception"]
     assert events["http.request"]["http"]["status"] == 200
+
+
+async def test_ac10_middleware_without_a_filter_logs_every_request(
+    log_stream: io.StringIO, app: FastAPI
+) -> None:
+    bare = FastAPI()
+
+    @bare.get("/api/v1/healthz")
+    async def healthz() -> dict[str, str]:
+        return {"status": "ok"}
+
+    bare.add_middleware(RequestContextMiddleware)
+
+    async with serve(bare, client=LOOPBACK_CLIENT) as http:
+        await http.get("/api/v1/healthz")
+
+    assert [
+        line["http"]["route"] for line in log_lines(log_stream) if line["event"] == "http.request"
+    ] == ["/api/v1/healthz"]

@@ -22,6 +22,8 @@ LOCAL_ENVIRONMENT = {
     "MYJCARD_LOG_LEVEL": "debug",
     "OTEL_SDK_DISABLED": "true",
 }
+NETWORK_CLIENT = ("192.0.2.10", 51234)
+LOOPBACK_CLIENT = ("127.0.0.1", 51234)
 
 
 @pytest.fixture
@@ -68,8 +70,10 @@ def app(settings: Settings, log_stream: io.StringIO) -> FastAPI:
 
 
 @asynccontextmanager
-async def serve(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=app)
+async def serve(
+    app: FastAPI, client: tuple[str, int] = NETWORK_CLIENT
+) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=app, client=client)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=transport, base_url="http://testserver") as http,
