@@ -48,7 +48,7 @@ just dev
 | `just db-upgrade` · `just db-downgrade` | `alembic upgrade head` · `alembic downgrade -1` |
 | `just db-check` | `alembic check` and a single head |
 | `just db-history` | `alembic history --verbose` |
-| `just image` · `just image-check` | Builds `myjcard-api:local` · runs it read-only as uid 10001, probes `/api/v1/healthz` and fails if the image holds `pip` or any setuid or setgid bit |
+| `just image` · `just image-check` | Builds `myjcard-api:local` · runs it read-only as uid 10001, probes `/api/v1/healthz` and fails if the image holds `pip`, `apt`, `dpkg`, `su`, a setuid or setgid bit, a file capability or a world-writable file |
 
 The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postgres of `myjcard-db`. `just check` never touches that Postgres: the tests start their own ephemeral `myjcard-db` container, bound to `127.0.0.1`, and remove it afterwards.
 

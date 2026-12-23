@@ -6,6 +6,29 @@ name="myjcard-api-smoke-$$"
 healthz='import sys, urllib.request; sys.exit(urllib.request.urlopen("http://127.0.0.1:8000/api/v1/healthz", timeout=2).status != 200)'
 no_installer='import importlib.util, sys; sys.exit(any(map(importlib.util.find_spec, ("pip", "ensurepip"))))'
 installer_paths=('(' -name pip -o -name 'pip[0-9-]*' -o -name ensurepip ')')
+system_tools=(
+  '(' -path /var/lib/dpkg -o -path /usr/share/doc ')' -prune -o
+  '(' -name apt -o -name 'apt-*' -o -name debconf-apt-progress -o -name 'libapt-*'
+  -o -name dpkg -o -name 'dpkg-*' -o -name update-alternatives -o -name start-stop-daemon
+  -o -name su -o -name runuser
+  -o -path '/usr/lib/apt/*' -o -path '/usr/lib/dpkg/*' -o -path '/usr/libexec/dpkg/*' ')' '!' -type d
+)
+file_capabilities='
+import os
+
+
+def stop(error):
+    raise error
+
+
+device = os.lstat("/").st_dev
+for folder, folders, files in os.walk("/", onerror=stop):
+    paths = {name: os.path.join(folder, name) for name in folders + files}
+    folders[:] = [name for name in folders if os.lstat(paths[name]).st_dev == device]
+    for path in paths.values():
+        if os.lstat(path).st_dev == device and "security.capability" in os.listxattr(path, follow_symlinks=False):
+            print(path)
+'
 
 cleanup() {
   docker rm --force --volumes "$name" >/dev/null 2>&1 || true
@@ -18,10 +41,16 @@ fail() {
   exit 1
 }
 
-find_as_root() {
+run_as_root() {
+  local entrypoint="$1"
+  shift
   docker run --rm --user 0:0 --network none \
     --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true \
-    --entrypoint find "$image" / -xdev "$@" -print
+    --entrypoint "$entrypoint" "$image" "$@"
+}
+
+find_as_root() {
+  run_as_root find / -xdev "$@" -print
 }
 
 docker run --detach --name "$name" \
@@ -53,6 +82,15 @@ installer_files="$(find_as_root "${installer_paths[@]}")" || fail "could not sea
 [[ -z "$installer_files" ]] || fail "pip files are present: $installer_files"
 set_id_files="$(find_as_root -perm /6000)" || fail "could not search for setuid and setgid bits"
 [[ -z "$set_id_files" ]] || fail "setuid or setgid bits are present: $set_id_files"
+capable_files="$(run_as_root /usr/local/bin/python -I -c "$file_capabilities")" ||
+  fail "could not read file capabilities"
+[[ -z "$capable_files" ]] || fail "file capabilities are present: $capable_files"
+writable_files="$(find_as_root -type f -perm -0002)" || fail "could not search for world-writable files"
+[[ -z "$writable_files" ]] || fail "world-writable files are present: $writable_files"
+tool_files="$(find_as_root "${system_tools[@]}")" || fail "could not search for apt, dpkg and su"
+[[ -z "$tool_files" ]] || fail "apt, dpkg or su files are present: $tool_files"
+docker exec "$name" grep -qx 'Package: ffmpeg' /var/lib/dpkg/status ||
+  fail "the package database is missing for the scanners"
 docker exec "$name" ffmpeg -version >/dev/null || fail "ffmpeg is missing"
 docker exec "$name" ffprobe -version >/dev/null || fail "ffprobe is missing"
 docker exec "$name" alembic --help >/dev/null || fail "alembic is missing for the migrate container"
