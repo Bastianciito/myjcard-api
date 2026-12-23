@@ -25,7 +25,14 @@ RYUK_IMAGE = (
     "testcontainers/ryuk:0.8.1"
     "@sha256:bf3f74a47dee0acda89aba4b2fc9c7fdcf994a084db02a2d06566f07baae022e"
 )
-ROLES = ("postgres", "myjcard_owner", "myjcard_app", "myjcard_ro", "myjcard_backup")
+ROLES = (
+    "postgres",
+    "myjcard_owner",
+    "myjcard_app",
+    "myjcard_ro",
+    "myjcard_backup",
+    "myjcard_metrics",
+)
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,7 @@ def database_server() -> Iterator[DatabaseServer]:
         .with_env("MYJCARD_APP_PASSWORD", passwords["myjcard_app"])
         .with_env("MYJCARD_RO_PASSWORD", passwords["myjcard_ro"])
         .with_env("MYJCARD_BACKUP_PASSWORD", passwords["myjcard_backup"])
+        .with_env("MYJCARD_METRICS_PASSWORD", passwords["myjcard_metrics"])
         .with_env("PG_ALLOWED_CIDR", "samenet")
     )
     cast("dict[str, object]", container.ports)["5432/tcp"] = (LOOPBACK, None)
