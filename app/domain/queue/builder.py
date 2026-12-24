@@ -22,7 +22,12 @@ class StudyQueue:
     learning: tuple[StudiedCard, ...]
     due: tuple[StudiedCard, ...]
     new: tuple[NewCard, ...]
+    learning_ahead: tuple[StudiedCard, ...]
     cards: tuple[QueueCard, ...]
+
+    @property
+    def learning_count(self) -> int:
+        return len(self.learning) + len(self.learning_ahead)
 
 
 def build_queue(  # noqa: PLR0913
@@ -34,6 +39,8 @@ def build_queue(  # noqa: PLR0913
     day: LogicalDay,
     new_review_mix: NewReviewMix,
 ) -> StudyQueue:
+    if now.utcoffset() is None:
+        raise ValueError("now must have a time zone")
     moment = now.astimezone(UTC)
     if not day.start <= moment < day.end:
         raise ValueError("now must be inside the logical day")
@@ -49,11 +56,9 @@ def build_queue(  # noqa: PLR0913
         (card for card in available if isinstance(card, NewCard)),
         key=lambda card: (card.new_position, card.card_id),
     )
-    learning = tuple(
-        card
-        for card in studied
-        if not card.is_scheduled_in_days and card.due <= moment + LEARN_AHEAD
-    )
+    in_steps = [card for card in studied if not card.is_scheduled_in_days]
+    learning = tuple(card for card in in_steps if card.due <= moment)
+    learning_ahead = tuple(card for card in in_steps if moment < card.due <= moment + LEARN_AHEAD)
     due_today = [
         card
         for card in studied
@@ -62,7 +67,13 @@ def build_queue(  # noqa: PLR0913
     due = within_limits(due_today, tree, lambda counts: counts.reviews)
     new = within_limits(unseen, tree, lambda counts: counts.new)
     mixed = mix_cards(due, new, tree.answered(deck_id), new_review_mix)
-    return StudyQueue(learning=learning, due=due, new=new, cards=(*learning, *mixed))
+    return StudyQueue(
+        learning=learning,
+        due=due,
+        new=new,
+        learning_ahead=learning_ahead,
+        cards=(*learning, *mixed, *learning_ahead),
+    )
 
 
 def within_limits[Card: QueueCard](

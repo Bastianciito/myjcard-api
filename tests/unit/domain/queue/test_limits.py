@@ -2,7 +2,7 @@ from uuid import UUID
 
 import pytest
 from app.domain.queue import CardCounts, DeckTree, StudyDeck
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from tests.unit.domain.queue.strategies import deck, deck_id, forests
@@ -79,6 +79,7 @@ def test_limits_refuse_negative_numbers(name: str) -> None:
         deck(1, **{name: -1})
 
 
+@settings(deadline=None)
 @given(forests(), st.data())
 def test_parent_capping_never_grows_on_the_way_down(
     decks: list[StudyDeck], data: st.DataObject

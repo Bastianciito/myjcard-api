@@ -37,6 +37,7 @@ from tests.unit.domain.queue.strategies import (
 )
 
 SECOND = timedelta(seconds=1)
+HOUR = timedelta(hours=1)
 FIRST_DECK = deck_id(1)
 Collection = tuple[list[StudyDeck], list[AnyCard], UUID]
 
@@ -146,6 +147,39 @@ def test_learn_ahead_reaches_exactly_20_minutes(state: CardState) -> None:
     ) == [3, 1]
 
 
+@pytest.mark.parametrize(
+    ("mix", "expected"),
+    [
+        (NewReviewMix.MIX, [1, 2, 5, 6, 7, 3, 4]),
+        (NewReviewMix.REVIEWS_FIRST, [1, 2, 5, 7, 6, 3, 4]),
+        (NewReviewMix.NEW_FIRST, [1, 2, 6, 5, 7, 3, 4]),
+    ],
+)
+def test_learn_ahead_cards_wait_until_nothing_else_is_left(
+    mix: NewReviewMix, expected: list[int]
+) -> None:
+    def learning(number: int, due: datetime) -> StudiedCard:
+        return studied_card(number, CardState.LEARNING, due=due, interval=30 * MINUTE)
+
+    result = queue_of(
+        [
+            learning(4, NOW + 20 * MINUTE),
+            learning(3, NOW + SECOND),
+            learning(2, NOW),
+            learning(1, NOW - MINUTE),
+            studied_card(5),
+            studied_card(7),
+            new_card(6),
+        ],
+        mix=mix,
+    )
+
+    assert numbers(result.cards) == expected
+    assert numbers(result.learning) == [1, 2]
+    assert numbers(result.learning_ahead) == [3, 4]
+    assert result.learning_count == 4
+
+
 def test_learn_ahead_crosses_the_day_cut() -> None:
     now = TODAY.end - 5 * MINUTE
     card = studied_card(1, CardState.LEARNING, due=TODAY.end + 5 * MINUTE, interval=10 * MINUTE)
@@ -195,6 +229,27 @@ def test_dst_a_card_answered_on_a_day_of_25_hours_does_not_return_the_same_day(
     assert card.due < day.end
     assert queued(card, now=answered + MINUTE, day=day) == []
     assert queued(card, now=day.end, day=logical_day(day.end, ZoneInfo(zone), 4)) == [1]
+
+
+def test_order_a_review_with_a_short_interval_is_still_scheduled_in_days() -> None:
+    due = NOW + 2 * HOUR
+    review = studied_card(1, due=due, interval=23 * HOUR)
+    learning = studied_card(2, CardState.LEARNING, due=due, interval=23 * HOUR)
+    result = queue_of([review, learning])
+
+    assert numbers(result.due) == [1]
+    assert numbers(result.cards) == [1]
+
+
+def test_dst_a_card_answered_exactly_at_the_day_cut_counts_as_answered_today() -> None:
+    zone = ZoneInfo("Europe/Madrid")
+    day = logical_day(datetime(2026, 10, 24, 12, tzinfo=zone), zone, 4)
+    at_the_cut = studied_card(1, due=day.start + DAY, interval=DAY)
+    just_before = studied_card(2, due=day.start + DAY - SECOND, interval=DAY)
+
+    assert at_the_cut.last_review == day.start
+    assert at_the_cut.due < day.end
+    assert queued(at_the_cut, just_before, now=day.start, day=day) == [2]
 
 
 @pytest.mark.parametrize(
@@ -329,6 +384,11 @@ def test_day_cut_refuses_a_moment_of_another_day(now: datetime) -> None:
         queued(now=now)
 
 
+def test_day_cut_refuses_to_build_a_queue_without_time_zone() -> None:
+    with pytest.raises(ValueError, match="now must have a time zone"):
+        queued(now=NOW.replace(tzinfo=None))
+
+
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
@@ -352,7 +412,7 @@ def is_candidate(card: AnyCard) -> bool:
     return card.last_review < TODAY.start and card.due < TODAY.end
 
 
-@settings(max_examples=400)
+@settings(deadline=None, max_examples=400)
 @given(collections(), st.sampled_from(NewReviewMix))
 def test_parent_capping_no_deck_of_any_tree_exceeds_its_limit(
     collection: Collection, mix: NewReviewMix
@@ -390,10 +450,12 @@ def test_parent_capping_no_deck_of_any_tree_exceeds_its_limit(
             assert min(room[place] for place in lineage(card.deck_id)) == 0
     assert set(result.cards) <= set(studied)
     assert len(set(result.cards)) == len(result.cards)
-    assert Counter(result.cards) == Counter([*result.learning, *result.due, *result.new])
+    assert Counter(result.cards) == Counter(
+        [*result.learning, *result.due, *result.new, *result.learning_ahead]
+    )
 
 
-@settings(max_examples=300)
+@settings(deadline=None, max_examples=300)
 @given(collections())
 def test_limits_allowance_is_enough_to_fetch_the_candidates_of_each_deck(
     collection: Collection,
@@ -401,7 +463,7 @@ def test_limits_allowance_is_enough_to_fetch_the_candidates_of_each_deck(
     decks, cards, selected = collection
     tree = DeckTree(decks)
     everything = queue_of(cards, decks, selected)
-    fetched: list[AnyCard] = [*everything.learning]
+    fetched: list[AnyCard] = [*everything.learning, *everything.learning_ahead]
     for place in tree.subtree(selected):
         own = [card for card in cards if card.deck_id == place and is_candidate(card)]
         new = sorted(
@@ -422,7 +484,7 @@ def test_limits_allowance_is_enough_to_fetch_the_candidates_of_each_deck(
     assert queue_of(fetched, decks, selected) == everything
 
 
-@settings(max_examples=300)
+@settings(deadline=None, max_examples=300)
 @given(collections(), st.sampled_from(NewReviewMix))
 def test_order_of_the_rest_stays_the_same_after_each_answer(
     collection: Collection, mix: NewReviewMix

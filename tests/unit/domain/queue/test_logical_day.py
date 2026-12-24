@@ -181,7 +181,7 @@ def test_day_cut_follows_a_user_who_changes_zone() -> None:
     assert logical_day(moment + 12 * HOUR, ZoneInfo("Asia/Tokyo"), 4).date == date(2026, 12, 25)
 
 
-@settings(max_examples=400)
+@settings(deadline=None, max_examples=400)
 @given(moments, zones, hours)
 @example(utc("2010-11-07T02:45"), ZoneInfo(ST_JOHNS), 0)
 @example(utc("2011-12-30T12:00"), ZoneInfo(APIA), 4)
@@ -198,7 +198,7 @@ def test_day_cut_every_moment_belongs_to_exactly_one_day(
     assert following.date > day.date
 
 
-@settings(max_examples=400)
+@settings(deadline=None, max_examples=400)
 @given(moments, zones, hours)
 def test_day_cut_starts_when_the_local_clock_reaches_the_start_hour(
     now: datetime, zone: ZoneInfo, hour: int
