@@ -66,6 +66,7 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 - `release-please` keeps a release pull request open on `main`. Merging it creates the tag and publishes the signed image. It writes the version to `pyproject.toml`, `uv.lock` and `openapi.json`.
 - A change of the image or of the code it runs needs a commit type that releases: `feat`, `fix`, `perf`, `deps`, `refactor`, `build` or `revert`.
 - Dependabot proposes updates once they are 7 days old. Nothing merges on its own. Before merging a pull request that moves the `myjcard-ci` hook, look at the changes of that repository, because hooks run on your machine.
+- `hypothesis` stays at 6.155.7, its last pure-Python version, because the compiled module of later versions cannot be matched to the official source, so close the pull request that Dependabot opens to update it.
 
 ## Contributing
 

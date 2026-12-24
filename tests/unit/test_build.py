@@ -63,6 +63,14 @@ def test_ac1_lockfile_is_committed_and_resolves_only_from_pypi() -> None:
     assert lock["options"]["exclude-newer-span"] == "P7D"
 
 
+def test_wp103_hypothesis_is_locked_as_pure_python() -> None:
+    lock = tomllib.loads((REPO_ROOT / "uv.lock").read_text())
+    [hypothesis] = [package for package in lock["package"] if package["name"] == "hypothesis"]
+
+    wheels = [wheel["url"].rsplit("/", 1)[-1] for wheel in hypothesis["wheels"]]
+    assert wheels == [f"hypothesis-{hypothesis['version']}-py3-none-any.whl"]
+
+
 def test_ac9_justfile_has_the_recipes_of_the_spec() -> None:
     expected = {
         "sync": "uv sync --frozen",
