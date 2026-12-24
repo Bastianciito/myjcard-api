@@ -107,6 +107,15 @@ def test_ac_wp007_dependabot_updates_the_shared_workflows_together() -> None:
     assert all(fnmatchcase(name, pattern) for name in names)
 
 
+def test_wp103_dependabot_proposes_hypothesis_apart_from_the_python_group() -> None:
+    entry = text(".github/dependabot.yml").split("package-ecosystem: uv\n")[1]
+    group = entry.split("  - package-ecosystem: ")[0].split("    groups:\n")[1]
+
+    assert group.rstrip("\n") == (
+        '      python:\n        patterns: ["*"]\n        exclude-patterns: ["hypothesis"]'
+    )
+
+
 def test_ac_wp007_every_hook_is_pinned_with_its_version() -> None:
     for revision, _ in hooks().values():
         assert re.fullmatch(r"[0-9a-f]{40} # frozen: v\d+\.\d+\.\d+", revision)
