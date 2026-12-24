@@ -41,8 +41,8 @@ just dev
 | `just sync` | `uv sync --frozen` |
 | `just dev` | uvicorn with reload on `127.0.0.1:8000` |
 | `just test [args]` | pytest, unit and integration |
-| `just check` | `uv lock --check`, ruff (lint, `ERA001`, format), mypy strict, pytest with coverage (85 % overall, 95 % for `app/domain`), pre-commit hooks |
-| `just openapi` | Writes `openapi.json` without starting a server |
+| `just check` | `uv lock --check`, ruff (lint, `ERA001`, format), mypy strict, pytest with coverage (85 % overall, 95 % for `app/domain`; it fails if `openapi.json` is stale), pre-commit hooks |
+| `just openapi` | Writes the API contract to `openapi.json` without starting a server |
 | `just jobs <cmd>` | Runs `myjcard-jobs` |
 | `just db-revision "msg"` | Autogenerates a revision draft; review it by hand |
 | `just db-upgrade` · `just db-downgrade` | `alembic upgrade head` · `alembic downgrade -1` |
@@ -55,14 +55,15 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 ## Conventions
 
 - Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules.
-- Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`.
+- Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`. Declare every error of an endpoint with `responses=problem_responses(404, 422)`; an endpoint with inputs always needs 422, and a test fails without it.
+- `openapi.json` is the contract that `myjcard-web` generates its types from. After changing an endpoint, a model or FastAPI, run `just openapi` and commit the file. If it conflicts in a merge, run the recipe again instead of editing it.
 - Values that reach SQL arrive typed: declare path and query parameters with `app/api/v1/params.py` types or Pydantic models, so a malformed UUID or integer is a 422 before any database call. Postgres logs a value that fails type input, so raw client text is never bound to a non-text column.
 - Code and configuration carry no comments or docstrings; OpenAPI texts go in `summary=` and `description=`. The `no-comments` hook of [`myjcard-ci`](https://github.com/Bastianciito/myjcard-ci) fails on any other comment than a one-line `noqa` or `type: ignore` pragma or the version next to a pinned SHA.
 
 ## CI and releases
 
 - Every pull request runs the shared gates of `myjcard-ci` (`.github/workflows/ci.yml`) and builds, tests and scans the image. The gate runs `just check` against the `myjcard-db` image.
-- `release-please` keeps a release pull request open on `main`. Merging it creates the tag and publishes the signed image. It writes the version to `pyproject.toml` and `uv.lock`.
+- `release-please` keeps a release pull request open on `main`. Merging it creates the tag and publishes the signed image. It writes the version to `pyproject.toml`, `uv.lock` and `openapi.json`.
 - A change of the image or of the code it runs needs a commit type that releases: `feat`, `fix`, `perf`, `deps`, `refactor`, `build` or `revert`.
 - Dependabot proposes updates once they are 7 days old. Nothing merges on its own. Before merging a pull request that moves the `myjcard-ci` hook, look at the changes of that repository, because hooks run on your machine.
 

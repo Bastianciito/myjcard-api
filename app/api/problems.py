@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 from app.api.context import current_request_id
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
     400: "bad_request",
     401: "unauthorized",
@@ -43,6 +44,24 @@ class Problem(BaseModel):
     instance: str | None = None
     code: str
     errors: list[FieldError] | None = None
+
+
+class ProblemAPI(FastAPI):
+    def openapi(self) -> dict[str, Any]:
+        schema = super().openapi()
+        problem = Problem.model_json_schema(mode="serialization", ref_template=SCHEMA_REF)
+        nested = problem.pop("$defs")
+        for field in problem["properties"].values():
+            if "default" in field and field["default"] is None:
+                del field["default"]
+        schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        schemas.update(nested, Problem=problem)
+        return schema
+
+
+def problem_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
+    reference = {"$ref": SCHEMA_REF.format(model=Problem.__name__)}
+    return {status: {"content": {PROBLEM_MEDIA_TYPE: {"schema": reference}}} for status in statuses}
 
 
 class ProblemError(Exception):
