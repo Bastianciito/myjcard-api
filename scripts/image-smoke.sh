@@ -15,19 +15,36 @@ system_tools=(
 )
 file_capabilities='
 import os
+import struct
+import sys
 
 
 def stop(error):
     raise error
 
 
-device = os.lstat("/").st_dev
-for folder, folders, files in os.walk("/", onerror=stop):
-    paths = {name: os.path.join(folder, name) for name in folders + files}
-    folders[:] = [name for name in folders if os.lstat(paths[name]).st_dev == device]
-    for path in paths.values():
-        if os.lstat(path).st_dev == device and "security.capability" in os.listxattr(path, follow_symlinks=False):
-            print(path)
+def capable_files():
+    device = os.lstat("/").st_dev
+    found = []
+    for folder, folders, files in os.walk("/", onerror=stop):
+        paths = {name: os.path.join(folder, name) for name in folders + files}
+        folders[:] = [name for name in folders if os.lstat(paths[name]).st_dev == device]
+        found += [
+            path
+            for path in paths.values()
+            if os.lstat(path).st_dev == device
+            and "security.capability" in os.listxattr(path, follow_symlinks=False)
+        ]
+    return found
+
+
+found = capable_files()
+planted = "/root/planted-capability"
+with open(planted, "x"):
+    os.setxattr(planted, "security.capability", struct.pack("<5I", 0x02000000, 1 << 10, 0, 0, 0))
+if planted not in capable_files():
+    sys.exit("the scan does not see a planted capability")
+print(*found, sep="\n")
 '
 
 cleanup() {
@@ -42,15 +59,16 @@ fail() {
 }
 
 run_as_root() {
-  local entrypoint="$1"
-  shift
   docker run --rm --user 0:0 --network none \
-    --read-only --cap-drop ALL --cap-add DAC_READ_SEARCH --security-opt no-new-privileges:true \
-    --entrypoint "$entrypoint" "$image" "$@"
+    --cap-drop ALL --cap-add DAC_OVERRIDE --security-opt no-new-privileges:true "$@"
 }
 
 find_as_root() {
-  run_as_root find / -xdev "$@" -print
+  run_as_root --read-only --entrypoint find "$image" / -xdev "$@" -print
+}
+
+list_file_capabilities() {
+  run_as_root --cap-add SETFCAP --entrypoint /usr/local/bin/python "$image" -I -c "$file_capabilities"
 }
 
 docker run --detach --name "$name" \
@@ -82,8 +100,8 @@ installer_files="$(find_as_root "${installer_paths[@]}")" || fail "could not sea
 [[ -z "$installer_files" ]] || fail "pip files are present: $installer_files"
 set_id_files="$(find_as_root -perm /6000)" || fail "could not search for setuid and setgid bits"
 [[ -z "$set_id_files" ]] || fail "setuid or setgid bits are present: $set_id_files"
-capable_files="$(run_as_root /usr/local/bin/python -I -c "$file_capabilities")" ||
-  fail "could not read file capabilities"
+capable_files="$(list_file_capabilities)" ||
+  fail "could not verify the file capabilities"
 [[ -z "$capable_files" ]] || fail "file capabilities are present: $capable_files"
 writable_files="$(find_as_root -type f -perm -0002)" || fail "could not search for world-writable files"
 [[ -z "$writable_files" ]] || fail "world-writable files are present: $writable_files"
