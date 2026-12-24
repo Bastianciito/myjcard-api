@@ -6,7 +6,7 @@ import structlog
 from fastapi import FastAPI
 
 from app.api.middleware import RequestContextMiddleware
-from app.api.problems import install_problem_handlers
+from app.api.problems import ProblemAPI, install_problem_handlers
 from app.api.v1.router import router as v1_router
 from app.config import Settings, load_settings
 from app.infra.db.engine import create_app_engine
@@ -47,7 +47,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 
 def build_api() -> FastAPI:
-    app = FastAPI(
+    app = ProblemAPI(
         title="myjcard API",
         version=SERVICE_VERSION,
         docs_url=None,

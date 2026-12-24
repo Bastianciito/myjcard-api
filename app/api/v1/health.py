@@ -3,7 +3,7 @@ from typing import Literal
 from fastapi import APIRouter
 from pydantic import BaseModel
 
-from app.api.problems import PROBLEM_MEDIA_TYPE, Problem, ProblemError
+from app.api.problems import ProblemError, problem_responses
 from app.api.v1.dependencies import Engine
 from app.services.health import is_ready
 
@@ -27,7 +27,7 @@ async def healthz() -> HealthStatus:
     "/readyz",
     summary="Readiness probe",
     description="Answers once the database is reachable. Needs no authentication.",
-    responses={503: {"model": Problem, "content": {PROBLEM_MEDIA_TYPE: {}}}},
+    responses=problem_responses(503),
 )
 async def readyz(engine: Engine) -> HealthStatus:
     if not await is_ready(engine):

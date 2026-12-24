@@ -117,7 +117,7 @@ def test_ac12_ruff_era001_is_enabled() -> None:
     assert "ERA" in tomllib.loads(text("pyproject.toml"))["tool"]["ruff"]["lint"]["select"]
 
 
-def test_ac_wp007_a_release_keeps_the_project_and_the_lockfile_on_one_version() -> None:
+def test_ac_wp007_a_release_keeps_project_lockfile_and_contract_on_one_version() -> None:
     package = json.loads(text("release-please-config.json"))["packages"]["."]
     project = tomllib.loads(text("pyproject.toml"))["project"]
     locked = {item["name"]: item["version"] for item in tomllib.loads(text("uv.lock"))["package"]}
@@ -130,9 +130,11 @@ def test_ac_wp007_a_release_keeps_the_project_and_the_lockfile_on_one_version() 
             "type": "toml",
             "path": "uv.lock",
             "jsonpath": f"$.package[?(@.name.value=='{project['name']}')].version",
-        }
+        },
+        {"type": "json", "path": "openapi.json", "jsonpath": "$.info.version"},
     ]
     assert locked[project["name"]] == project["version"]
+    assert json.loads(text("openapi.json"))["info"]["version"] == project["version"]
 
 
 def test_ac_wp007_commit_types_that_change_the_image_release() -> None:
