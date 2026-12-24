@@ -1,11 +1,11 @@
 import json
 import secrets
-import time
 from collections.abc import Callable
 
 import pytest
 from app.infra.observability.redaction import (
     MAX_SCRUB_CHARS,
+    TRUNCATED,
     mask_secrets,
     redact,
     scrub,
@@ -17,7 +17,8 @@ from app.infra.observability.sensitive_names import (
 )
 from pydantic import BaseModel, ValidationError, field_validator
 
-TIME_BUDGET_SECONDS = 0.25
+from tests.support.scrub_inputs import with_space_before_the_cap
+from tests.support.timing import assert_within_cpu_budget
 
 
 def adversarial_inputs() -> dict[str, str]:
@@ -32,6 +33,8 @@ def adversarial_inputs() -> dict[str, str]:
         "headers_20000": "Authorization: " * 20_000,
         "validation_inputs_20000": "input_value=" * 20_000,
         "unclosed_quotes_200": ("x: '" + "y" * 1000) * 200,
+        "spaces_after_a_name_200000": "password" + " " * 200_000,
+        "spaces_between_names_20000": "password \t  " * 20_000,
     }
 
 
@@ -42,11 +45,16 @@ def test_ac4_scrubbing_is_linear_on_adversarial_input(
 ) -> None:
     text = adversarial_inputs()[name]
 
-    started = time.perf_counter()
-    function(text)
-    elapsed = time.perf_counter() - started
+    assert_within_cpu_budget(function, text)
 
-    assert elapsed < TIME_BUDGET_SECONDS, f"{name} took {elapsed:.3f}s"
+
+@pytest.mark.parametrize("name", list(adversarial_inputs()))
+def test_ac4_scrubbing_is_linear_on_adversarial_input_capped_at_whitespace(name: str) -> None:
+    text = with_space_before_the_cap(adversarial_inputs()[name])
+
+    scrubbed = assert_within_cpu_budget(scrub, text)
+
+    assert scrubbed != TRUNCATED
 
 
 def test_ac4_long_values_are_truncated_before_scrubbing() -> None:
@@ -343,11 +351,16 @@ def test_ac8_scrubbing_stays_linear_on_adversarial_input(
 ) -> None:
     text = adversarial_ac8_inputs()[name]
 
-    started = time.perf_counter()
-    function(text)
-    elapsed = time.perf_counter() - started
+    assert_within_cpu_budget(function, text)
 
-    assert elapsed < TIME_BUDGET_SECONDS, f"{name} took {elapsed:.3f}s"
+
+@pytest.mark.parametrize("name", list(adversarial_ac8_inputs()))
+def test_ac8_scrubbing_stays_linear_on_adversarial_input_capped_at_whitespace(name: str) -> None:
+    text = with_space_before_the_cap(adversarial_ac8_inputs()[name])
+
+    scrubbed = assert_within_cpu_budget(scrub, text)
+
+    assert scrubbed != TRUNCATED
 
 
 ITEM12_NAMES = [

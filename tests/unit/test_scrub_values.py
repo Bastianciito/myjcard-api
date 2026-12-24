@@ -1,14 +1,20 @@
 import json
 import pprint
 import random
-import time
 from collections.abc import Callable
 
 import pytest
-from app.infra.observability.redaction import MAX_SCRUB_CHARS, mask_secrets, redact, scrub
+from app.infra.observability.redaction import (
+    MAX_SCRUB_CHARS,
+    TRUNCATED,
+    mask_secrets,
+    redact,
+    scrub,
+)
 from app.infra.observability.sensitive_names import REDACTED
 
-TIME_BUDGET_SECONDS = 1.0
+from tests.support.scrub_inputs import with_space_before_the_cap
+from tests.support.timing import assert_within_cpu_budget
 
 
 @pytest.mark.parametrize(
@@ -272,8 +278,15 @@ def test_ac8_value_scanning_stays_linear_on_adversarial_input(
 ) -> None:
     text = adversarial_values()[name]
 
-    started = time.perf_counter()
-    function(text)
-    elapsed = time.perf_counter() - started
+    assert_within_cpu_budget(function, text)
 
-    assert elapsed < TIME_BUDGET_SECONDS, f"{name} took {elapsed:.3f}s"
+
+@pytest.mark.parametrize("name", list(adversarial_values()))
+def test_ac8_value_scanning_stays_linear_on_adversarial_input_capped_at_whitespace(
+    name: str,
+) -> None:
+    text = with_space_before_the_cap(adversarial_values()[name])
+
+    scrubbed = assert_within_cpu_budget(scrub, text)
+
+    assert scrubbed != TRUNCATED
