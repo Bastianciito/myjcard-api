@@ -1,6 +1,7 @@
 import json
 import re
 import tomllib
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -46,6 +47,10 @@ def test_ac_wp007_pull_requests_run_the_gate_and_the_image_build() -> None:
     ]
     assert "\non:\n  pull_request:\n\npermissions:\n  contents: read\n\n" in source
     assert PERMISSION.findall(source) == [("contents", "read"), ("security-events", "write")]
+    assert re.findall(r"^  (\w+):$", source.split("\njobs:\n")[1], re.MULTILINE) == [
+        "gate",
+        "build",
+    ]
     assert re.search(r"^      database-revision: [0-9a-f]{40}$", source, re.MULTILINE)
     assert f"      image-check: {IMAGE_CHECK}\n" in source
 
@@ -75,7 +80,7 @@ def test_ac_wp007_callers_hold_no_secret_and_pass_no_revision(name: str) -> None
     assert source.count("uses:") == len(SHARED_WORKFLOW.findall(source))
 
 
-def test_ac_wp007_workflows_and_hooks_use_one_version_of_the_shared_checks() -> None:
+def test_ac_wp007_the_workflows_use_one_version_of_the_shared_checks() -> None:
     pins = {
         (revision, version)
         for name in ("ci.yml", "release.yml")
@@ -83,11 +88,23 @@ def test_ac_wp007_workflows_and_hooks_use_one_version_of_the_shared_checks() -> 
     }
 
     assert len(pins) == 1
-    revision, version = pins.pop()
-    assert hooks()["myjcard-ci"] == (
-        f"{revision} # frozen: {version}",
-        ["no-comments", "no-private-files"],
+
+
+def test_ac_wp007_the_shared_hooks_replace_the_local_checks() -> None:
+    assert hooks()["myjcard-ci"][1] == ["no-comments", "no-private-files"]
+
+
+def test_ac_wp007_dependabot_updates_the_shared_workflows_together() -> None:
+    entry = text(".github/dependabot.yml").split("package-ecosystem: github-actions\n")[1]
+    group = re.search(
+        r"^ {4}groups:\n {6}myjcard-ci:\n {8}patterns: \[(.+)\]$", entry, re.MULTILINE
     )
+    assert group
+    pattern = group[1].strip('"')
+    names = re.findall(r"uses: (\S+)@", workflow("ci.yml") + workflow("release.yml"))
+
+    assert len(names) == 3
+    assert all(fnmatchcase(name, pattern) for name in names)
 
 
 def test_ac_wp007_every_hook_is_pinned_with_its_version() -> None:

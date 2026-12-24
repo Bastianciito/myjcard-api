@@ -15,7 +15,7 @@ jobs:
     with:
       database-revision: ef67b53bab397bffc4bf9903a2e51617acf78bf8
 
-  image:
+  build:
     uses: Bastianciito/myjcard-ci/.github/workflows/image-build.yml@5a845225d4b5c40dd2154a180106464c69110f13 # v0.1.0
     with:
       image-check: scripts/image-smoke.sh

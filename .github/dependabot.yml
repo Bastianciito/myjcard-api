@@ -42,3 +42,6 @@ updates:
     commit-message:
       prefix: ci
       include: scope
+    groups:
+      myjcard-ci:
+        patterns: ["Bastianciito/myjcard-ci*"]

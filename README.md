@@ -64,7 +64,7 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 - Every pull request runs the shared gates of `myjcard-ci` (`.github/workflows/ci.yml`) and builds, tests and scans the image. The gate runs `just check` against the `myjcard-db` image.
 - `release-please` keeps a release pull request open on `main`. Merging it creates the tag and publishes the signed image. It writes the version to `pyproject.toml` and `uv.lock`.
 - A change of the image or of the code it runs needs a commit type that releases: `feat`, `fix`, `perf`, `deps`, `refactor`, `build` or `revert`.
-- Dependabot proposes updates once they are 7 days old. Nothing merges on its own.
+- Dependabot proposes updates once they are 7 days old. Nothing merges on its own. Before merging a pull request that moves the `myjcard-ci` hook, look at the changes of that repository, because hooks run on your machine.
 
 ## Contributing
 

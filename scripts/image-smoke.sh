@@ -39,7 +39,8 @@ def capable_files():
 
 
 found = capable_files()
-planted = "/root/planted-capability"
+planted = "/opt/planted/capability/probe"
+os.makedirs(os.path.dirname(planted))
 with open(planted, "x"):
     os.setxattr(planted, "security.capability", struct.pack("<5I", 0x02000000, 1 << 10, 0, 0, 0))
 if planted not in capable_files():
