@@ -1,6 +1,7 @@
 from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from itertools import pairwise
 from typing import Any
 
@@ -15,7 +16,7 @@ from app.domain.scheduling import (
     Rating,
     Scheduler,
 )
-from app.domain.scheduling.fsrs_scheduler import fuzzed_days
+from app.domain.scheduling.fsrs_scheduler import fuzz_fraction, fuzzed_days
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -286,6 +287,12 @@ def test_ac3_again_hard_good_easy_are_ordered(
     cfg=PresetConfig(learning_steps=(timedelta.max,), maximum_interval=1),
     rating=Rating.HARD,
 )
+@example(
+    state=MATURE,
+    now=NOW,
+    cfg=PresetConfig(relearning_steps=(timedelta.max,), maximum_interval=1),
+    rating=Rating.AGAIN,
+)
 @settings(deadline=None, max_examples=500)
 def test_ac3_interval_is_future_and_within_the_maximum(
     state: CardSchedState, now: datetime, cfg: PresetConfig, rating: Rating
@@ -325,6 +332,9 @@ def test_ac3_a_graduated_interval_is_never_shorter_than_a_lower_button() -> None
     maximum=st.integers(1, 36_500),
     fraction=st.floats(0, 1, exclude_max=True),
 )
+@example(days=2, maximum=36_500, fraction=0.99)
+@example(days=3, maximum=36_500, fraction=0.0)
+@example(days=3, maximum=36_500, fraction=0.99)
 @settings(deadline=None, max_examples=500)
 def test_fuzz_is_the_one_of_the_library(days: int, maximum: int, fraction: float) -> None:
     days = min(days, maximum)
@@ -334,6 +344,42 @@ def test_fuzz_is_the_one_of_the_library(days: int, maximum: int, fraction: float
         expected = library._get_fuzzed_interval(interval=timedelta(days=days)).days
 
     assert fuzzed_days(days, fraction, maximum) == expected
+
+
+def test_fuzz_reaches_both_ends_of_the_range() -> None:
+    exact = SCHEDULER.preview(MATURE, NOW, EXACT)[Rating.GOOD].days
+    shortest = fuzzed_days(exact, 0.0, EXACT.maximum_interval)
+    longest = fuzzed_days(exact, 0.999, EXACT.maximum_interval)
+
+    reached = {
+        SCHEDULER.preview(replace(MATURE, fuzz_seed=seed), NOW, PresetConfig())[Rating.GOOD].days
+        for seed in range(1_000)
+    }
+
+    assert shortest < exact < longest
+    assert reached == set(range(shortest, longest + 1))
+
+
+@pytest.mark.parametrize("maximum", [1, 3, 50, 36_500])
+def test_fuzz_review_matches_the_library_within_the_maximum(
+    maximum: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = fsrs.Scheduler(maximum_interval=maximum)
+    cfg = PresetConfig(maximum_interval=maximum)
+    card = fsrs.Card(
+        card_id=1,
+        state=fsrs.State.Review,
+        stability=MATURE.stability,
+        difficulty=MATURE.difficulty,
+        due=NOW,
+        last_review=MATURE.last_review,
+    )
+    for seed in range(100):
+        state = replace(MATURE, fuzz_seed=seed)
+        monkeypatch.setattr("fsrs.scheduler.random", partial(fuzz_fraction, state))
+        for rating in Rating:
+            expected, _ = library.review_card(card, fsrs.Rating(rating), NOW)
+            assert SCHEDULER.review(state, rating, NOW, cfg).due == expected.due
 
 
 def test_fuzz_spreads_cards_and_repetitions() -> None:
