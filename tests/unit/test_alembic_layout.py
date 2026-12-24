@@ -18,7 +18,7 @@ from app.infra.db.engine import (
 from sqlalchemy import CheckConstraint, Column, ForeignKey, Index, Integer, MetaData, Table
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from tests.support.comments import python_findings
+from tests.support.comments import python_comments
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 REVISION_FILE = re.compile(r"^\d{8}_[0-9a-f]{12}_[a-z0-9_]+\.py$")
@@ -110,7 +110,7 @@ def test_ac8_revision_template_renders_comment_free_files(
     path = Path(script.path)
     assert REVISION_FILE.match(path.name)
     assert path.name.endswith("_add_decks.py")
-    assert python_findings(path.name, path.read_text()) == []
+    assert python_comments(path.read_text()) == []
 
 
 def test_ac8_env_py_takes_the_url_only_from_the_migrations_variable(

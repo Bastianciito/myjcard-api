@@ -57,7 +57,14 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 - Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules.
 - Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`.
 - Values that reach SQL arrive typed: declare path and query parameters with `app/api/v1/params.py` types or Pydantic models, so a malformed UUID or integer is a 422 before any database call. Postgres logs a value that fails type input, so raw client text is never bound to a non-text column.
-- Code and configuration carry no comments or docstrings; OpenAPI texts go in `summary=` and `description=`. A test fails on any comment outside one-line `noqa` or `type: ignore` pragmas.
+- Code and configuration carry no comments or docstrings; OpenAPI texts go in `summary=` and `description=`. The `no-comments` hook of [`myjcard-ci`](https://github.com/Bastianciito/myjcard-ci) fails on any other comment than a one-line `noqa` or `type: ignore` pragma or the version next to a pinned SHA.
+
+## CI and releases
+
+- Every pull request runs the shared gates of `myjcard-ci` (`.github/workflows/ci.yml`) and builds, tests and scans the image. The gate runs `just check` against the `myjcard-db` image.
+- `release-please` keeps a release pull request open on `main`. Merging it creates the tag and publishes the signed image. It writes the version to `pyproject.toml` and `uv.lock`.
+- A change of the image or of the code it runs needs a commit type that releases: `feat`, `fix`, `perf`, `deps`, `refactor`, `build` or `revert`.
+- Dependabot proposes updates once they are 7 days old. Nothing merges on its own.
 
 ## Contributing
 
