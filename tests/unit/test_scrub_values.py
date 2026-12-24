@@ -290,3 +290,38 @@ def test_ac8_value_scanning_stays_linear_on_adversarial_input_capped_at_whitespa
     scrubbed = assert_within_cpu_budget(scrub, text)
 
     assert scrubbed != TRUNCATED
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("password=password='(\nMemoPw1'", f"password={REDACTED}"),
+        ('password=password="(\nMemoPw1 more"', f"password={REDACTED}"),
+        ("password=password='(\nMemoPw1' user=me", f"password={REDACTED} user=me"),
+    ],
+    ids=["r1_security_api_1", "r1_code_api_1", "text_after_the_value"],
+)
+def test_ac_wp008_a_closing_quote_is_found_after_a_later_scan_did_not_find_one(
+    text: str, expected: str
+) -> None:
+    assert scrub(text) == expected
+
+
+@pytest.mark.parametrize("name", ["pwd=", "pwd=pwd="])
+@pytest.mark.parametrize("quotes", ['"""', "'''", '\\"\\"\\"'])
+def test_ac_wp008_a_triple_quoted_value_is_masked_whole(name: str, quotes: str) -> None:
+    complete = scrub(f"{name}{quotes}x= TriplePw1\nTriplePw2{quotes} user=me")
+    cut = mask_secrets(f"{name}{quotes}x= TriplePw1\nTriplePw2", truncated=True)
+
+    assert "TriplePw" not in complete
+    assert complete.endswith(" user=me")
+    assert "TriplePw" not in cut
+
+
+ADJACENT_LITERALS_CPU_BUDGET_SECONDS = 2.0
+
+
+def test_ac_wp008_a_missing_memo_goes_over_the_budget_on_adjacent_literals() -> None:
+    text = "\\n\\\\'password=password='" * 10_000
+
+    assert_within_cpu_budget(mask_secrets, text, budget=ADJACENT_LITERALS_CPU_BUDGET_SECONDS)
