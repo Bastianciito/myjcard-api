@@ -116,7 +116,9 @@ docker exec "$name" alembic --help >/dev/null || fail "alembic is missing for th
 docker exec "$name" myjcard-jobs --help >/dev/null || fail "myjcard-jobs is missing for the scheduler"
 docker exec "$name" test -f /app/migrations/env.py || fail "migrations are missing"
 docker exec "$name" sh -c '! test -e /app/tests' || fail "tests leaked into the image"
-docker logs "$name" 2>&1 | head -n 1 | python3 -c 'import json, sys; json.loads(sys.stdin.readline())' ||
+log="$(docker logs "$name" 2>&1)" || fail "could not read the container log"
+[[ -n "$log" ]] || fail "the container log is empty"
+python3 -c 'import json, sys; json.loads(sys.stdin.readline())' <<<"$log" ||
   fail "first log line is not JSON"
 
 printf 'image smoke test passed: %s\n' "$image"
