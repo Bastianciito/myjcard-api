@@ -55,7 +55,7 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 ## Conventions
 
 - Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules.
-- Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`.
+- Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`. Declare every error of an endpoint with `responses=problem_responses(404, 422)`; an endpoint with inputs always needs 422, and a test fails without it.
 - `openapi.json` is the contract that `myjcard-web` generates its types from. After changing an endpoint, a model or FastAPI, run `just openapi` and commit the file. If it conflicts in a merge, run the recipe again instead of editing it.
 - Values that reach SQL arrive typed: declare path and query parameters with `app/api/v1/params.py` types or Pydantic models, so a malformed UUID or integer is a 422 before any database call. Postgres logs a value that fails type input, so raw client text is never bound to a non-text column.
 - Code and configuration carry no comments or docstrings; OpenAPI texts go in `summary=` and `description=`. The `no-comments` hook of [`myjcard-ci`](https://github.com/Bastianciito/myjcard-ci) fails on any other comment than a one-line `noqa` or `type: ignore` pragma or the version next to a pinned SHA.

@@ -157,12 +157,11 @@
           },
           "503": {
             "content": {
-              "application/json": {
+              "application/problem+json": {
                 "schema": {
                   "$ref": "#/components/schemas/Problem"
                 }
-              },
-              "application/problem+json": {}
+              }
             },
             "description": "Service Unavailable"
           }
