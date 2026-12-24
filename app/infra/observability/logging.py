@@ -2,6 +2,7 @@ import logging
 import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import IO
@@ -10,6 +11,7 @@ import structlog
 from opentelemetry import trace
 from structlog.typing import EventDict, Processor, WrappedLogger
 
+from app.domain.principal import Principal
 from app.infra.observability.exceptions import render_exception
 from app.infra.observability.redaction import redact
 
@@ -29,6 +31,24 @@ class LogConfig:
     version: str
     env: str
     level: str
+
+
+@dataclass
+class RequestLog:
+    request_id: str
+    principal: Principal | None = None
+
+
+_current_request: ContextVar[RequestLog | None] = ContextVar("current_request", default=None)
+
+
+def _add_request(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
+    request = _current_request.get()
+    if request is not None:
+        event_dict["request_id"] = request.request_id
+        if request.principal is not None:
+            event_dict["principal"] = request.principal
+    return event_dict
 
 
 def _add_timestamp(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
@@ -56,6 +76,9 @@ def _name_foreign_event(_: WrappedLogger, __: str, event_dict: EventDict) -> Eve
 
 def _redact_event(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
     redacted: EventDict = redact(event_dict)
+    principal = event_dict.get("principal")
+    if type(principal) is Principal:
+        redacted["principal"] = str(principal)
     return redacted
 
 
@@ -82,6 +105,7 @@ def _shaper(config: LogConfig) -> Processor:
 def _shared_processors() -> list[Processor]:
     return [
         structlog.contextvars.merge_contextvars,
+        _add_request,
         structlog.stdlib.add_log_level,
         _add_timestamp,
         _add_trace_context,
@@ -126,9 +150,10 @@ def configure_logging(config: LogConfig, stream: IO[str] | None = None) -> None:
 
 
 @contextmanager
-def bind_request(request_id: str, principal: str | None = None) -> Iterator[None]:
-    values = {"request_id": request_id}
-    if principal is not None:
-        values["principal"] = principal
-    with structlog.contextvars.bound_contextvars(**values):
-        yield
+def bind_request(request_id: str, principal: Principal | None = None) -> Iterator[RequestLog]:
+    request = RequestLog(request_id, principal)
+    token = _current_request.set(request)
+    try:
+        yield request
+    finally:
+        _current_request.reset(token)

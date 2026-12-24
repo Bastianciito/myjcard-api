@@ -321,7 +321,7 @@ def test_ac_wp008_a_triple_quoted_value_is_masked_whole(name: str, quotes: str) 
 ADJACENT_LITERALS_CPU_BUDGET_SECONDS = 2.0
 
 
-def test_ac_wp008_a_missing_memo_goes_over_the_budget_on_adjacent_literals() -> None:
+def test_ac_wp008_the_search_over_adjacent_literals_has_a_tight_budget() -> None:
     text = "\\n\\\\'password=password='" * 10_000
 
     assert_within_cpu_budget(mask_secrets, text, budget=ADJACENT_LITERALS_CPU_BUDGET_SECONDS)

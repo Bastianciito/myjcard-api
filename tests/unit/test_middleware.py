@@ -1,10 +1,14 @@
 import io
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
+from uuid import UUID
 
 import httpx
 import pytest
+from app.api.context import bind_principal
 from app.api.middleware import RequestContextMiddleware
-from fastapi import APIRouter, FastAPI
+from app.domain.principal import Principal
+from app.infra.observability.logging import bind_request
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.responses import StreamingResponse
 from starlette.types import Message, Receive, Scope, Send
 
@@ -25,7 +29,9 @@ async def test_ac7_non_http_scopes_pass_through_untouched() -> None:
     async def send(message: Message) -> None:
         return None
 
-    await RequestContextMiddleware(inner)({"type": "lifespan"}, receive, send)
+    await RequestContextMiddleware(inner, bind_request=bind_request)(
+        {"type": "lifespan"}, receive, send
+    )
 
     assert seen == ["lifespan"]
 
@@ -62,7 +68,7 @@ async def test_ac10_middleware_without_a_filter_logs_every_request(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    bare.add_middleware(RequestContextMiddleware)
+    bare.add_middleware(RequestContextMiddleware, bind_request=bind_request)
 
     async with serve(bare, client=LOOPBACK_CLIENT) as http:
         await http.get("/api/v1/healthz")
@@ -70,3 +76,40 @@ async def test_ac10_middleware_without_a_filter_logs_every_request(
     assert [
         line["http"]["route"] for line in log_lines(log_stream) if line["event"] == "http.request"
     ] == ["/api/v1/healthz"]
+
+
+PRINCIPAL = Principal(UUID("0193f6c2-0000-7000-8000-000000000001"), "7Hq2")
+
+
+async def identify_in_the_event_loop() -> None:
+    bind_principal(PRINCIPAL)
+
+
+def identify_in_a_worker_thread() -> None:
+    bind_principal(PRINCIPAL)
+
+
+@pytest.mark.parametrize("identify", [identify_in_the_event_loop, identify_in_a_worker_thread])
+async def test_ac_wp008_the_principal_of_a_dependency_reaches_every_later_line(
+    app: FastAPI,
+    client: httpx.AsyncClient,
+    log_stream: io.StringIO,
+    identify: Callable[[], object],
+) -> None:
+    router = APIRouter()
+
+    @router.get("/known", dependencies=[Depends(identify)])
+    async def known() -> None:
+        raise RuntimeError("after the principal")
+
+    app.include_router(router)
+
+    await client.get("/known")
+    await client.get("/nowhere")
+
+    lines = [line for line in log_lines(log_stream) if line["event"].startswith("http.")]
+    assert [(line["event"], line.get("principal")) for line in lines] == [
+        ("http.unhandled_exception", str(PRINCIPAL)),
+        ("http.request", str(PRINCIPAL)),
+        ("http.request", None),
+    ]

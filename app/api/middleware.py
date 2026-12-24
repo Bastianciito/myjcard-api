@@ -1,4 +1,5 @@
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from time import perf_counter
 from uuid import uuid4
 
@@ -8,7 +9,7 @@ from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.api.context import current_request_id
+from app.api.context import RequestLog, current_request_id, current_request_log
 from app.api.problems import problem_response
 
 REQUEST_ID_HEADER = "X-Request-ID"
@@ -32,8 +33,15 @@ def _never(_: Scope) -> bool:
 
 
 class RequestContextMiddleware:
-    def __init__(self, app: ASGIApp, *, unlogged: Callable[[Scope], bool] = _never) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        bind_request: Callable[[str], AbstractContextManager[RequestLog]],
+        unlogged: Callable[[Scope], bool] = _never,
+    ) -> None:
         self.app = app
+        self.bind_request = bind_request
         self.unlogged = unlogged
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -53,7 +61,8 @@ class RequestContextMiddleware:
 
         token = current_request_id.set(request_id)
         try:
-            with structlog.contextvars.bound_contextvars(request_id=request_id):
+            with self.bind_request(request_id) as request_log:
+                current_request_log.set(request_log)
                 try:
                     await self.app(scope, receive, send_with_request_id)
                 except Exception:
