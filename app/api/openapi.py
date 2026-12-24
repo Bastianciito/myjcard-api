@@ -5,9 +5,13 @@ from pathlib import Path
 from app.main import build_api
 
 
-def export_openapi(target: Path) -> None:
+def render_openapi() -> str:
     schema = build_api().openapi()
-    target.write_text(json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
+    return json.dumps(schema, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+
+
+def export_openapi(target: Path) -> None:
+    target.write_text(render_openapi(), encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

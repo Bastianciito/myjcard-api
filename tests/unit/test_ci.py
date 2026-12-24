@@ -107,6 +107,15 @@ def test_ac_wp007_dependabot_updates_the_shared_workflows_together() -> None:
     assert all(fnmatchcase(name, pattern) for name in names)
 
 
+def test_wp103_dependabot_proposes_hypothesis_apart_from_the_python_group() -> None:
+    entry = text(".github/dependabot.yml").split("package-ecosystem: uv\n")[1]
+    group = entry.split("  - package-ecosystem: ")[0].split("    groups:\n")[1]
+
+    assert group.rstrip("\n") == (
+        '      python:\n        patterns: ["*"]\n        exclude-patterns: ["hypothesis"]'
+    )
+
+
 def test_ac_wp007_every_hook_is_pinned_with_its_version() -> None:
     for revision, _ in hooks().values():
         assert re.fullmatch(r"[0-9a-f]{40} # frozen: v\d+\.\d+\.\d+", revision)
@@ -117,7 +126,7 @@ def test_ac12_ruff_era001_is_enabled() -> None:
     assert "ERA" in tomllib.loads(text("pyproject.toml"))["tool"]["ruff"]["lint"]["select"]
 
 
-def test_ac_wp007_a_release_keeps_the_project_and_the_lockfile_on_one_version() -> None:
+def test_ac_wp007_a_release_keeps_project_lockfile_and_contract_on_one_version() -> None:
     package = json.loads(text("release-please-config.json"))["packages"]["."]
     project = tomllib.loads(text("pyproject.toml"))["project"]
     locked = {item["name"]: item["version"] for item in tomllib.loads(text("uv.lock"))["package"]}
@@ -130,9 +139,11 @@ def test_ac_wp007_a_release_keeps_the_project_and_the_lockfile_on_one_version() 
             "type": "toml",
             "path": "uv.lock",
             "jsonpath": f"$.package[?(@.name.value=='{project['name']}')].version",
-        }
+        },
+        {"type": "json", "path": "openapi.json", "jsonpath": "$.info.version"},
     ]
     assert locked[project["name"]] == project["version"]
+    assert json.loads(text("openapi.json"))["info"]["version"] == project["version"]
 
 
 def test_ac_wp007_commit_types_that_change_the_image_release() -> None:

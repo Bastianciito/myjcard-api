@@ -12,7 +12,8 @@
           "type": "toml",
           "path": "uv.lock",
           "jsonpath": "$.package[?(@.name.value=='myjcard-api')].version"
-        }
+        },
+        { "type": "json", "path": "openapi.json", "jsonpath": "$.info.version" }
       ],
       "changelog-sections": [
         { "type": "feat", "section": "Features" },
