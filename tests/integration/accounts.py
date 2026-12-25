@@ -34,7 +34,7 @@ async def delete_accounts(url: str) -> None:
     engine = create_async_engine(url, connect_args={"server_settings": {"lock_timeout": "5s"}})
     try:
         async with engine.begin() as connection:
-            await connection.execute(text("TRUNCATE app.users, app.sessions, app.audit_log"))
+            await connection.execute(text("TRUNCATE app.users, app.audit_log CASCADE"))
     finally:
         await engine.dispose()
 

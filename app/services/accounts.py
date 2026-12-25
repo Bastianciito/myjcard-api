@@ -6,6 +6,7 @@ from app.domain.auth.networks import Client
 from app.domain.auth.passwords import PasswordHash, check_new_password
 from app.domain.auth.usernames import check_new_username
 from app.infra.repositories.accounts import Accounts, AuditEvent, Purged
+from app.infra.repositories.starting_content import add_starting_content
 from app.infra.timezones import current_time_zones
 from app.services.clock import Clock
 
@@ -44,13 +45,14 @@ async def create_user(
     name = check_new_username(username)
     zone = check_time_zone(timezone)
     encoded = str(PasswordHash.create(check_new_password(password)))
-    try:
-        async with sessions.begin() as session:
-            accounts = Accounts(session)
+    async with sessions.begin() as session:
+        accounts = Accounts(session)
+        try:
             user_id = await accounts.add_user(name, encoded, zone)
-            await accounts.record(AuditEvent.USER_CREATED, user_id, Client(), clock())
-    except IntegrityError:
-        raise AccountError("there is already a user") from None
+        except IntegrityError:
+            raise AccountError("there is already a user") from None
+        await add_starting_content(session, user_id)
+        await accounts.record(AuditEvent.USER_CREATED, user_id, Client(), clock())
     logger.info("auth.user_created")
 
 

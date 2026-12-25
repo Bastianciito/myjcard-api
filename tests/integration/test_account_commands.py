@@ -86,6 +86,10 @@ def test_ac_wp008_the_commands_create_the_only_user_and_change_its_password(
     assert fetch(url, "SELECT username::text, timezone FROM app.users") == [
         ("Bastián", "America/Santiago")
     ]
+    started = (
+        "SELECT (SELECT count(*) FROM app.deck_presets), (SELECT count(*) FROM app.note_types)"
+    )
+    assert fetch(url, started) == [(1, 5)]
     assert fetch(url, "SELECT event, ip FROM app.audit_log ORDER BY id") == [
         ("user.created", None),
         ("password.changed", None),
