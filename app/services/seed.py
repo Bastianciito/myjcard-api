@@ -32,9 +32,11 @@ class Seeder:
             owner = await Accounts(session).owner()
         if owner is None:
             raise SeedError("the user is gone: run seed-dev again")
-        created = await self._add_example_deck(owner.id)
+        decks = DeckService(self.sessions, self.clock)
+        created = await decks.named(owner.id, SEED_DECK_PATH) is None
         if created:
             await self._add_missing_note_types(owner.id)
+            await self._add_example_deck(decks, owner.id)
         logger.info("seed.finished", created=created)
         return created
 
@@ -45,17 +47,13 @@ class Seeder:
             self.sessions, self.clock, SEED_USERNAME, SEED_TIMEZONE, password
         )
 
-    async def _add_example_deck(self, user_id: UUID) -> bool:
-        decks = DeckService(self.sessions, self.clock)
+    async def _add_example_deck(self, decks: DeckService, user_id: UUID) -> None:
         parent_id: UUID | None = None
-        created = False
         for level, name in enumerate(SEED_DECK_PATH, start=1):
             deck = await decks.named(user_id, SEED_DECK_PATH[:level])
             if deck is None:
                 deck = await decks.create(user_id, name, parent_id, None)
-                created = True
             parent_id = deck.id
-        return created
 
     async def _add_missing_note_types(self, user_id: UUID) -> None:
         async with self.sessions.begin() as session:

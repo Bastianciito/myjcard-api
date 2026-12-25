@@ -7,9 +7,11 @@ import pytest
 from app.domain.auth.passwords import PasswordHash
 from app.infra.db.session import create_session_factory
 from app.services import accounts
+from app.services import seed as seed_service
 from app.services.clock import utc_now
+from app.services.seed import Seeder
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from tests.integration.accounts import delete_accounts
 from tests.integration.conftest import REPO_ROOT, DatabaseServer
@@ -139,3 +141,29 @@ def test_ac_wp106_seed_dev_refuses_to_run_unless_the_environment_is_local(
     assert result.returncode == 1
     assert result.stderr == "error: seed-dev only runs with MYJCARD_ENV=local\n"
     assert rows(migrated_database, COUNTS) == [(0, 0, 0, 0, 0)]
+
+
+@pytest.mark.anyio
+async def test_ac_wp106_a_seed_that_stopped_half_way_is_finished_by_the_next_run(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeder = Seeder(session_factory, utc_now)
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    async with session_factory.begin() as session:
+        await session.execute(text("DELETE FROM app.note_types WHERE name = 'Escucha'"))
+
+    async def broken(*_: object) -> None:
+        raise ConnectionError
+
+    with monkeypatch.context() as patched:
+        patched.setattr(seed_service, "add_starting_note_type", broken)
+        with pytest.raises(ConnectionError):
+            await seeder.run(None)
+
+    assert await seeder.run(None) is True
+    assert await seeder.run(None) is False
+    async with session_factory() as session:
+        counted = await session.execute(
+            text("SELECT (SELECT count(*) FROM app.decks), (SELECT count(*) FROM app.note_types)")
+        )
+    assert tuple(counted.one()) == (2, 5)
