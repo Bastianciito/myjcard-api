@@ -5,9 +5,9 @@ from typing import Any
 from app.infra.observability.assignments import mask_assignments
 from app.infra.observability.exceptions import exception_message
 from app.infra.observability.json_documents import is_json_document, mask_json_document
-from app.infra.observability.sensitive_names import REDACTED, is_sensitive
+from app.infra.observability.quoted_data import mask_quoted_data
+from app.infra.observability.sensitive_names import REDACTED, TRUNCATED, is_sensitive
 
-TRUNCATED = "[TRUNCATED]"
 MAX_SCRUB_CHARS = 32_768
 VALIDATION_INPUT = "input_value="
 VALIDATION_TYPE = ", input_type="
@@ -77,7 +77,7 @@ def _mask_url_credentials(text: str) -> str:
 def mask_secrets(value: str, *, truncated: bool = False) -> str:
     if is_json_document(value):
         return mask_json_document(value, mask_secrets)
-    value = _mask_postgres_detail(value)
+    value = _mask_postgres_detail(mask_quoted_data(value))
     value = HEADER_LINE.sub(rf"\g<1>\g<2>{REDACTED}", value)
     value = _mask_validation_inputs(value)
     value = _mask_url_credentials(value)
@@ -104,6 +104,10 @@ def _text(value: object) -> str:
     return repr(value)
 
 
+def _is_sensitive_pair(value: Any) -> bool:
+    return len(value) == 2 and isinstance(value[0], str | bytes) and is_sensitive(_text(value[0]))
+
+
 def redact(value: Any) -> Any:
     if isinstance(value, JSON_SCALARS):
         return value
@@ -114,6 +118,8 @@ def redact(value: Any) -> Any:
             if not is_sensitive(_text(key))
         }
     if isinstance(value, list | tuple):
+        if _is_sensitive_pair(value):
+            return [scrub(_text(value[0])), REDACTED]
         return [redact(item) for item in value]
     if isinstance(value, set | frozenset):
         return sorted(scrub(_text(item)) for item in value)

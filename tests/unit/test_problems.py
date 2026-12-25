@@ -1,10 +1,11 @@
 import io
-from typing import Annotated
+from typing import Annotated, cast
 
 import httpx
 import pytest
 from app.api.problems import ProblemError
 from fastapi import APIRouter, Body, FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 
 from tests.conftest import log_lines
 
@@ -149,3 +150,73 @@ async def test_ac7_structured_http_exception_detail_is_a_problem_of_its_status(
 async def test_ac7_problem_error_rejects_statuses_outside_http(status: int) -> None:
     with pytest.raises(ValueError, match=str(status)):
         ProblemError(status, "nonsense")
+
+
+async def test_ac_wp008_validation_errors_are_logged_by_type_and_loc_only(
+    failing_client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    await failing_client.post("/echo", json={"count": "sensitive-input"})
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.validation_failed"]
+    assert line["extra"] == {
+        "count": 1,
+        "errors": [{"type": "int_parsing", "loc": ["body", "count"]}],
+    }
+    assert "sensitive-input" not in log_stream.getvalue()
+
+
+async def test_ac_wp008_an_invalid_response_is_logged_by_type_and_loc_only(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    @app.get("/invalid-response")
+    async def invalid_response() -> int:
+        return cast("int", "card content")
+
+    response = await client.get("/invalid-response")
+
+    assert response.status_code == 500
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.unhandled_exception"]
+    assert line["extra"]["exception"].endswith("[REDACTED] 1 errors: int_parsing at response")
+    assert "card content" not in log_stream.getvalue()
+
+
+async def test_ac_wp008_a_rejected_request_is_logged_within_its_limits(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    leaky_name = f"postgres://user:{'NameLeak' * 10}@host"
+    location: list[str | int] = [*(f"part{number}" for number in range(7)), "x" * 64, "part8"]
+    details = [{"type": "missing", "loc": location, "msg": "Missing"} for _ in range(21)]
+    details[0] = {"type": "missing", "loc": [leaky_name, 3], "msg": "Missing"}
+
+    @app.get("/rejected")
+    async def rejected() -> None:
+        raise RequestValidationError(details)
+
+    await client.get("/rejected")
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.validation_failed"]
+    first, *others = line["extra"]["errors"]
+    assert line["extra"]["count"] == 21
+    assert first["loc"] == ["[TRUNCATED]", 3]
+    assert [error["loc"] for error in others] == [location[:8]] * 19
+    assert "NameLeak" not in log_stream.getvalue()
+
+
+async def test_ac_wp008_long_names_from_the_client_do_not_fill_the_log(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    @app.post("/numbers")
+    async def numbers(values: dict[str, dict[str, int]]) -> None: ...
+
+    @app.get("/invalid-numbers")
+    async def invalid_numbers() -> dict[str, int]:
+        return {f"{number}{'x' * 30_000}": cast("int", "text") for number in range(30)}
+
+    body = {f"{number}{'x' * 30_000}": {"y" * 30_000: "text"} for number in range(30)}
+    await client.post("/numbers", json=body)
+    await client.get("/invalid-numbers")
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.validation_failed"]
+    assert line["extra"]["count"] == 30
+    assert len(line["extra"]["errors"]) == 20
+    assert max(map(len, log_stream.getvalue().splitlines())) < 16_000

@@ -12,18 +12,19 @@ case "$1 $*" in
   "logs "*) {logs} ;;
   "exec "*" id -u") echo 10001 ;;
   "inspect "*) echo true ;;
+  "exec "*zoneinfo*) exit {zones} ;;
 esac
 """
 JSON_LINE = '{"event": "app.started"}'
 
-ImageCheck = Callable[[str], subprocess.CompletedProcess[str]]
+ImageCheck = Callable[..., subprocess.CompletedProcess[str]]
 
 
 @pytest.fixture
 def image_check(tmp_path: Path) -> ImageCheck:
-    def run(logs: str) -> subprocess.CompletedProcess[str]:
+    def run(logs: str, zones: int = 0) -> subprocess.CompletedProcess[str]:
         docker = tmp_path / "docker"
-        docker.write_text(DOCKER.replace("{logs}", logs))
+        docker.write_text(DOCKER.replace("{logs}", logs).replace("{zones}", str(zones)))
         docker.chmod(0o755)
         return subprocess.run(
             [str(SCRIPT), "image"],
@@ -73,3 +74,10 @@ def test_ac_wp007_image_check_rejects_a_bad_log(
 
     assert result.returncode == 1
     assert f"image smoke test failed: {message}\n" in result.stderr
+
+
+def test_ac_wp008_image_check_rejects_an_image_without_time_zones(image_check: ImageCheck) -> None:
+    result = image_check(f"echo '{JSON_LINE}'", zones=1)
+
+    assert result.returncode == 1
+    assert "image smoke test failed: the time zone data is missing" in result.stderr
