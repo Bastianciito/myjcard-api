@@ -192,6 +192,24 @@ async def test_ac_wp008_logout_ends_the_session_and_deletes_a_secure_cookie(
     assert problem(again) == (401, "unauthorized")
 
 
+async def test_ac_wp008_only_a_successful_logout_deletes_the_cookie(
+    site: Site, visitor: Visitor
+) -> None:
+    await visitor.login()
+    old = {"Cookie": f"{COOKIE}={visitor.cookie()}"}
+    await visitor.login()
+
+    slow = await visitor.http.get(ME, headers=old)
+    late = await visitor.logout(**old)
+    forged = await visitor.logout(**{"X-CSRF-Token": "0" * 64})
+    wrong = await visitor.login("not the password")
+
+    answers = (slow, late, forged, wrong)
+    assert [answer.status_code for answer in answers] == [401, 401, 403, 401]
+    assert all("set-cookie" not in answer.headers for answer in answers)
+    assert (await visitor.http.get(ME)).status_code == 200
+
+
 @pytest.mark.parametrize(
     ("headers", "code"),
     [
