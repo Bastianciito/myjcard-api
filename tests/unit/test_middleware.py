@@ -1,9 +1,11 @@
+import asyncio
 import io
 from collections.abc import AsyncIterator, Callable
 from uuid import UUID
 
 import httpx
 import pytest
+import structlog
 from app.api.context import bind_principal
 from app.api.middleware import RequestContextMiddleware
 from app.domain.principal import Principal
@@ -113,3 +115,30 @@ async def test_ac_wp008_the_principal_of_a_dependency_reaches_every_later_line(
         ("http.request", str(PRINCIPAL)),
         ("http.request", None),
     ]
+
+
+async def test_ac_wp008_concurrent_requests_keep_their_own_principal(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    principals = [Principal(UUID(int=number), "7Hq2") for number in range(1, 9)]
+    everyone_is_known = asyncio.Barrier(len(principals))
+
+    @app.get("/known/{number}")
+    async def known(number: int) -> None:
+        bind_principal(principals[number])
+        await everyone_is_known.wait()
+        structlog.get_logger().info("known.seen", number=number)
+
+    async with asyncio.timeout(10):
+        await asyncio.gather(*(client.get(f"/known/{number}") for number in range(len(principals))))
+
+    lines = log_lines(log_stream)
+    seen = {line["extra"]["number"]: line for line in lines if line["event"] == "known.seen"}
+    finished = {
+        line["request_id"]: line["principal"] for line in lines if line["event"] == "http.request"
+    }
+    assert {number: line["principal"] for number, line in seen.items()} == {
+        number: str(principal) for number, principal in enumerate(principals)
+    }
+    assert finished == {line["request_id"]: line["principal"] for line in seen.values()}
+    assert len(finished) == len(principals)

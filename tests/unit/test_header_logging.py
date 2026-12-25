@@ -8,7 +8,7 @@ from app.infra.observability.redaction import redact
 from fastapi import APIRouter, FastAPI
 
 APP = Path(__file__).resolve().parents[2] / "app"
-LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical", "log"}
+LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical", "log", "bind"}
 HEADER_NAMES = {"headers", "raw_headers", "cookies", "scope"}
 REQUEST_NAMES = {"request"}
 SAFE_REQUEST_PARTS = {"request.method", "scope['method']"}
@@ -76,6 +76,7 @@ def test_ac_wp008_no_log_call_of_the_app_receives_raw_headers() -> None:
 )
 def test_ac_wp008_the_check_sees_a_planted_call(argument: str) -> None:
     assert header_log_calls(f"logger.info('http.seen', {argument})") == [1]
+    assert header_log_calls(f"logger.bind({argument}).info('http.seen')") == [1]
 
 
 def test_ac_wp008_the_check_allows_the_method_of_a_request() -> None:
