@@ -1,5 +1,11 @@
+import gc
 import io
+import socket
+import warnings
+from pathlib import Path
+from unittest.mock import Mock
 
+import docker
 import pytest
 from app import main
 from app.config import Settings
@@ -69,3 +75,41 @@ async def test_ac5_database_calls_are_traced_through_sqlalchemy_and_asyncpg(
 def test_ac8_missing_database_image_fails_with_build_instructions() -> None:
     with pytest.raises(pytest.fail.Exception, match="just check` in platform/db"):
         _require_image("myjcard-db:absent-for-test")
+
+
+def test_ac_wp101_an_unreachable_docker_leaves_no_socket_for_a_later_test(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("DOCKER_HOST", f"unix://{tmp_path}/absent.sock")
+
+    with warnings.catch_warnings(record=True) as left_open:
+        warnings.simplefilter("always", ResourceWarning)
+        with pytest.raises(pytest.fail.Exception, match="Docker is not reachable"):
+            _require_image("myjcard-db:any")
+        gc.collect()
+
+    assert [str(warning.message) for warning in left_open] == []
+
+
+def test_ac_wp101_the_image_check_does_not_hide_a_socket_left_by_another_test(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(docker, "from_env", Mock())
+    left = [socket.socket(socket.AF_UNIX)]
+    left.append(left)  # type: ignore[arg-type]
+    del left
+
+    with warnings.catch_warnings(record=True) as left_open:
+        warnings.simplefilter("always", ResourceWarning)
+        _require_image("myjcard-db:any")
+
+    assert [warning.category for warning in left_open] == [ResourceWarning]
+
+
+def test_ac_wp101_the_image_check_closes_its_docker_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = Mock()
+    monkeypatch.setattr(docker, "from_env", lambda: client)
+
+    _require_image("myjcard-db:any")
+
+    client.close.assert_called_once_with()
