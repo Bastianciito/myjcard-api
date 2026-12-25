@@ -29,6 +29,7 @@ DEFAULT_IMAGE = "myjcard-db:test"
 DESKTOP_SOCKET = Path.home() / ".docker" / "run" / "docker.sock"
 LINUX_SOCKET = Path("/var/run/docker.sock")
 READY_TIMEOUT_SECONDS = 90
+UNCONNECTED_UNIX_SOCKET = r"unclosed <socket\.socket fd=\d+, family=1, type=1, proto=0>"
 BUILD_HINT = "build it with `just check` in platform/db (myjcard-db) or set {variable}"
 RYUK_IMAGE = (
     "testcontainers/ryuk:0.8.1"
@@ -74,8 +75,9 @@ def _image_problem(image: str) -> str | None:
 
 
 def _require_image(image: str) -> None:
+    gc.collect()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore", ResourceWarning)
+        warnings.filterwarnings("ignore", UNCONNECTED_UNIX_SOCKET, ResourceWarning)
         problem = _image_problem(image)
         gc.collect()
     if problem is not None:

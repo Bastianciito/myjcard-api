@@ -355,6 +355,24 @@ async def test_ac_wp101_the_active_parameters_cannot_be_deleted(rows: StudyRows)
     assert await rows.violation(delete(DeckPresetRow).where(preset)) is None
 
 
+async def test_ac_wp101_an_unused_note_type_goes_with_its_fields_and_templates(
+    rows: StudyRows,
+) -> None:
+    await rows.session.execute(delete(NoteRow))
+
+    assert await rows.violation(delete(NoteTypeRow)) is None
+    for model in (NoteTypeFieldRow, NoteTypeTemplateRow):
+        assert await rows.session.scalar(select(func.count()).select_from(model)) == 0
+
+
+async def test_ac_wp101_an_unused_preset_goes_with_its_fsrs_parameters(rows: StudyRows) -> None:
+    await rows.session.execute(delete(NoteRow))
+    await rows.session.execute(delete(DeckRow))
+
+    assert await rows.violation(delete(DeckPresetRow)) is None
+    assert await rows.session.scalar(select(func.count()).select_from(FsrsParamSetRow)) == 0
+
+
 async def test_ac_wp101_a_deck_goes_with_its_subdecks_only_without_cards(rows: StudyRows) -> None:
     top, child = uuid4(), rows.ids[DeckRow]
     await rows.add(DeckRow, id=top, path=top.hex)
