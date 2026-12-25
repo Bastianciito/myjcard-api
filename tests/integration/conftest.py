@@ -1,8 +1,10 @@
+import gc
 import os
 import secrets
 import time
+import warnings
 from collections.abc import AsyncIterator, Iterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -59,16 +61,25 @@ def _use_docker_desktop_socket() -> None:
     os.environ.setdefault("TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE", str(LINUX_SOCKET))
 
 
-def _require_image(image: str) -> None:
+def _image_problem(image: str) -> str | None:
     try:
-        docker.from_env().images.get(image)
+        with closing(docker.from_env()) as client:
+            client.images.get(image)
     except ImageNotFound:
-        pytest.fail(
-            f"database image {image} is missing: " + BUILD_HINT.format(variable=IMAGE_VARIABLE),
-            pytrace=False,
-        )
+        hint = BUILD_HINT.format(variable=IMAGE_VARIABLE)
+        return f"database image {image} is missing: {hint}"
     except DockerException as error:
-        pytest.fail(f"Docker is not reachable: {error}", pytrace=False)
+        return f"Docker is not reachable: {error}"
+    return None
+
+
+def _require_image(image: str) -> None:
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ResourceWarning)
+        problem = _image_problem(image)
+        gc.collect()
+    if problem is not None:
+        pytest.fail(problem, pytrace=False)
 
 
 def _wait_until_ready(container: DockerContainer) -> None:
