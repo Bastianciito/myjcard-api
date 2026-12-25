@@ -1,15 +1,22 @@
 import os
 import secrets
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
 import docker
 import pytest
+from alembic import command
 from alembic.config import Config
+from app import main
+from app.config import Settings
 from docker.errors import DockerException, ImageNotFound
+from fastapi import FastAPI
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 from testcontainers.core.config import testcontainers_config
 from testcontainers.core.container import DockerContainer
 
@@ -115,3 +122,48 @@ def alembic_config(script_location: Path | None = None) -> Config:
     if script_location is not None:
         config.set_main_option("script_location", str(script_location))
     return config
+
+
+@pytest.fixture(scope="session")
+def migrated_database(database_server: DatabaseServer) -> DatabaseServer:
+    with pytest.MonkeyPatch.context() as environment:
+        environment.setenv("MYJCARD_ENV", "ci")
+        environment.setenv("MYJCARD_MIGRATIONS_DATABASE_URL", database_server.url("myjcard_owner"))
+        command.upgrade(alembic_config(), "head")
+    return database_server
+
+
+@asynccontextmanager
+async def rolled_back_sessions(url: str) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    engine = create_async_engine(url, poolclass=NullPool)
+    try:
+        async with engine.connect() as connection:
+            transaction = await connection.begin()
+            try:
+                yield async_sessionmaker(
+                    connection, expire_on_commit=False, join_transaction_mode="create_savepoint"
+                )
+            finally:
+                await transaction.rollback()
+    finally:
+        await engine.dispose()
+
+
+@pytest.fixture
+async def session_factory(
+    migrated_database: DatabaseServer,
+) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    async with rolled_back_sessions(migrated_database.url("myjcard_app")) as sessions:
+        yield sessions
+
+
+@pytest.fixture
+def database_app(
+    settings: Settings,
+    migrated_database: DatabaseServer,
+    session_factory: async_sessionmaker[AsyncSession],
+) -> FastAPI:
+    url = type(settings.database_url)(migrated_database.url("myjcard_app"))
+    app = main.create_app(settings.model_copy(update={"database_url": url}))
+    app.state.session_factory = session_factory
+    return app

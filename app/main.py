@@ -10,6 +10,7 @@ from app.api.problems import ProblemAPI, install_problem_handlers
 from app.api.v1.router import router as v1_router
 from app.config import Settings, load_settings
 from app.infra.db.engine import create_app_engine
+from app.infra.db.session import create_session_factory
 from app.infra.observability.logging import LogConfig, bind_request, configure_logging
 from app.infra.observability.probes import is_container_probe_request
 from app.infra.observability.telemetry import Telemetry, configure_telemetry
@@ -74,6 +75,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     engine = create_app_engine(resolved.database_url.get_secret_value())
     app.state.settings = resolved
     app.state.engine = engine
+    app.state.session_factory = create_session_factory(engine)
     app.add_middleware(
         RequestContextMiddleware,
         bind_request=bind_request,
