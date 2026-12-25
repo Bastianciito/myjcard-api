@@ -11,19 +11,19 @@ from app.infra.observability.telemetry import (
     ContainerProbeSampler,
     Telemetry,
     configure_telemetry,
-    otlp_metric_reader,
-    otlp_span_processor,
     sanitize_server_span,
     without_query_or_userinfo,
 )
 from app.version import SERVICE_NAME, SERVICE_VERSION
 from fastapi import FastAPI
+from opentelemetry.exporter.otlp.proto.grpc.metric_exporter import OTLPMetricExporter
+from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
 from opentelemetry.instrumentation._semconv import _OpenTelemetrySemanticConventionStability
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
-from opentelemetry.sdk.metrics.export import InMemoryMetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor, SimpleSpanProcessor
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON, Decision, ParentBased
 from opentelemetry.trace import INVALID_SPAN, SpanKind
@@ -110,17 +110,22 @@ async def test_ac5_shutdown_removes_the_instrumentation(instrumented: FastAPI) -
     assert not AsyncPGInstrumentor().is_instrumented_by_opentelemetry
 
 
-async def test_ac5_default_exporters_are_otlp_grpc(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_ac5_default_exporters_are_otlp_grpc(
+    enabled_settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:1")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "1")
-    processor = otlp_span_processor()
-    reader = otlp_metric_reader()
-    try:
-        assert isinstance(processor, BatchSpanProcessor)
-        assert isinstance(reader, PeriodicExportingMetricReader)
-    finally:
-        processor.shutdown()
-        reader.shutdown(timeout_millis=1000)
+    app = FastAPI()
+    engine = create_app_engine(enabled_settings.database_url.get_secret_value())
+
+    telemetry = configure_telemetry(app, engine, enabled_settings)
+
+    assert telemetry is not None
+    spans, metrics = telemetry.exporters
+    assert isinstance(spans, OTLPSpanExporter)
+    assert isinstance(metrics, OTLPMetricExporter)
+    telemetry.shutdown()
+    await engine.dispose()
 
 
 async def test_ac5_configure_telemetry_uses_otlp_when_nothing_is_injected(

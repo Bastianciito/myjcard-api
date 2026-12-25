@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -152,6 +153,20 @@ def test_ac_wp008_purge_sessions_is_a_command(environment: dict[str, str], tmp_p
     assert (result.returncode, result.stdout) == (0, ""), result.stderr
     [line] = [json.loads(line) for line in result.stderr.splitlines()]
     assert (line["event"], line["extra"]) == ("auth.purged", {"opened": 0, "audited": 0})
+
+
+def test_ac_wp008_a_command_never_waits_for_the_collector(
+    environment: dict[str, str], tmp_path: Path
+) -> None:
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        endpoint = f"http://127.0.0.1:{silent.getsockname()[1]}"
+        telemetry = {"OTEL_SDK_DISABLED": "false", "OTEL_EXPORTER_OTLP_ENDPOINT": endpoint}
+        result = run(["purge-sessions"], environment | telemetry, tmp_path)
+        silent.setblocking(False)  # noqa: FBT003
+        with pytest.raises(BlockingIOError):
+            silent.accept()
+
+    assert result.returncode == 0
 
 
 def test_ac_wp008_a_command_that_breaks_logs_no_driver_text(

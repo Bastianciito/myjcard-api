@@ -1,5 +1,6 @@
 import json
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -7,6 +8,7 @@ import time
 from pathlib import Path
 
 import httpx
+import pytest
 
 from tests.conftest import LOCAL_ENVIRONMENT
 
@@ -126,3 +128,32 @@ def test_ac10_container_probe_over_a_real_socket_is_not_logged(tmp_path: Path) -
     assert traced.status_code == 200
     [logged] = request_events(output)
     assert logged["request_id"] == traced.headers["X-Request-ID"]
+
+
+@pytest.mark.parametrize("listening", [True, False])
+def test_ac_wp008_the_api_stops_cleanly_without_a_collector(
+    tmp_path: Path,
+    listening: bool,  # noqa: FBT001
+) -> None:
+    with socket.socket() as collector:
+        collector.bind(("127.0.0.1", 0))
+        if listening:
+            collector.listen()
+        endpoint = f"http://127.0.0.1:{collector.getsockname()[1]}"
+        port = free_port()
+        environment = server_environment(
+            OTEL_SDK_DISABLED="false", OTEL_EXPORTER_OTLP_ENDPOINT=endpoint
+        )
+        process = uvicorn(port, environment, tmp_path)
+        try:
+            wait_for_healthz(port, process)
+            httpx.get(f"http://127.0.0.1:{port}/api/v1/auth/me", timeout=5)
+        finally:
+            start = time.monotonic()
+            process.terminate()
+            output, _ = process.communicate(timeout=60)
+            elapsed = time.monotonic() - start
+
+    assert '"event": "app.stopped"' in output
+    assert process.returncode in {0, -signal.SIGTERM}
+    assert elapsed < 5

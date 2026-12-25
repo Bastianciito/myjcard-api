@@ -1,6 +1,8 @@
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
+from threading import Timer
 from typing import Any, override
 from urllib.parse import urlsplit, urlunsplit
 
@@ -14,10 +16,14 @@ from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
 from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import MetricReader, PeriodicExportingMetricReader
+from opentelemetry.sdk.metrics.export import (
+    MetricExporter,
+    MetricReader,
+    PeriodicExportingMetricReader,
+)
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
-from opentelemetry.sdk.trace.export import BatchSpanProcessor
+from opentelemetry.sdk.trace.export import BatchSpanProcessor, SpanExporter
 from opentelemetry.sdk.trace.sampling import (
     ALWAYS_ON,
     Decision,
@@ -50,6 +56,7 @@ DATABASE_ERROR_ATTRIBUTES = {
 }
 SEMCONV_STABILITY_OPT_IN = "OTEL_SEMCONV_STABILITY_OPT_IN"
 STABLE_HTTP_SEMCONV = "http"
+SHUTDOWN_SECONDS = 3
 
 logger = structlog.get_logger()
 
@@ -126,6 +133,7 @@ class Telemetry:
     app: FastAPI
     tracer_provider: TracerProvider
     meter_provider: MeterProvider
+    exporters: tuple[SpanExporter | MetricExporter, ...] = ()
 
     def shutdown(self) -> None:
         steps: tuple[tuple[str, Callable[[], object]], ...] = (
@@ -135,19 +143,29 @@ class Telemetry:
             ("tracer_provider", self.tracer_provider.shutdown),
             ("meter_provider", self.meter_provider.shutdown),
         )
-        for step, action in steps:
-            try:
-                action()
-            except Exception as error:  # noqa: BLE001
-                logger.warning("telemetry.shutdown_failed", step=step, error=type(error).__name__)
+        with self._exports_cut_after(SHUTDOWN_SECONDS):
+            for step, action in steps:
+                try:
+                    action()
+                except Exception as error:  # noqa: BLE001
+                    logger.warning(
+                        "telemetry.shutdown_failed", step=step, error=type(error).__name__
+                    )
 
+    @contextmanager
+    def _exports_cut_after(self, seconds: float) -> Iterator[None]:
+        timer = Timer(seconds, self._cut_exports)
+        timer.daemon = True
+        timer.start()
+        try:
+            yield
+        finally:
+            timer.cancel()
 
-def otlp_span_processor() -> SpanProcessor:
-    return BatchSpanProcessor(OTLPSpanExporter())
-
-
-def otlp_metric_reader() -> MetricReader:
-    return PeriodicExportingMetricReader(OTLPMetricExporter())
+    def _cut_exports(self) -> None:
+        logger.warning("telemetry.exports_cut")
+        for exporter in self.exporters:
+            exporter.shutdown()
 
 
 def configure_telemetry(
@@ -170,12 +188,17 @@ def configure_telemetry(
     tracer_provider = TracerProvider(
         resource=resource, sampler=ContainerProbeSampler(ParentBased(ALWAYS_ON))
     )
-    tracer_provider.add_span_processor(
-        RedactingSpanProcessor(span_processor or otlp_span_processor())
-    )
-    meter_provider = MeterProvider(
-        resource=resource, metric_readers=[metric_reader or otlp_metric_reader()]
-    )
+    exporters: list[SpanExporter | MetricExporter] = []
+    if span_processor is None:
+        span_exporter = OTLPSpanExporter()
+        span_processor = BatchSpanProcessor(span_exporter)
+        exporters.append(span_exporter)
+    if metric_reader is None:
+        metric_exporter = OTLPMetricExporter()
+        metric_reader = PeriodicExportingMetricReader(metric_exporter)
+        exporters.append(metric_exporter)
+    tracer_provider.add_span_processor(RedactingSpanProcessor(span_processor))
+    meter_provider = MeterProvider(resource=resource, metric_readers=[metric_reader])
     FastAPIInstrumentor.instrument_app(
         app,
         tracer_provider=tracer_provider,
@@ -187,4 +210,4 @@ def configure_telemetry(
     )
     event.listen(engine.sync_engine, "handle_error", describe_database_error)
     AsyncPGInstrumentor().instrument(tracer_provider=tracer_provider)
-    return Telemetry(app=app, tracer_provider=tracer_provider, meter_provider=meter_provider)
+    return Telemetry(app, tracer_provider, meter_provider, tuple(exporters))
