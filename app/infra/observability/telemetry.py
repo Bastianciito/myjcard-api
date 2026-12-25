@@ -128,6 +128,13 @@ def _is_untraced_probe(parent_context: Context | None, attributes: Attributes) -
     )
 
 
+def _attempt(step: str, action: Callable[[], object]) -> None:
+    try:
+        action()
+    except Exception as error:  # noqa: BLE001
+        logger.warning("telemetry.shutdown_failed", step=step, error=type(error).__name__)
+
+
 @dataclass(frozen=True)
 class Telemetry:
     app: FastAPI
@@ -145,12 +152,7 @@ class Telemetry:
         )
         with self._exports_cut_after(SHUTDOWN_SECONDS):
             for step, action in steps:
-                try:
-                    action()
-                except Exception as error:  # noqa: BLE001
-                    logger.warning(
-                        "telemetry.shutdown_failed", step=step, error=type(error).__name__
-                    )
+                _attempt(step, action)
 
     @contextmanager
     def _exports_cut_after(self, seconds: float) -> Iterator[None]:
@@ -165,7 +167,7 @@ class Telemetry:
     def _cut_exports(self) -> None:
         logger.warning("telemetry.exports_cut")
         for exporter in self.exporters:
-            exporter.shutdown()
+            _attempt(type(exporter).__name__, exporter.shutdown)
 
 
 def configure_telemetry(

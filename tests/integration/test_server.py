@@ -1,6 +1,5 @@
 import json
 import os
-import signal
 import socket
 import subprocess
 import sys
@@ -32,8 +31,14 @@ def server_environment(**overrides: str) -> dict[str, str]:
     return {**base, **LOCAL_ENVIRONMENT, **overrides}
 
 
-def uvicorn(port: int, environment: dict[str, str], cwd: Path) -> subprocess.Popen[str]:
+AS_PROCESS_ONE = ("sh", "-c", 'trap "" TERM; exec "$@"', "sh")
+
+
+def uvicorn(
+    port: int, environment: dict[str, str], cwd: Path, launcher: tuple[str, ...] = ()
+) -> subprocess.Popen[str]:
     command = [
+        *launcher,
         sys.executable,
         "-m",
         "uvicorn",
@@ -144,7 +149,7 @@ def test_ac_wp008_the_api_stops_cleanly_without_a_collector(
         environment = server_environment(
             OTEL_SDK_DISABLED="false", OTEL_EXPORTER_OTLP_ENDPOINT=endpoint
         )
-        process = uvicorn(port, environment, tmp_path)
+        process = uvicorn(port, environment, tmp_path, AS_PROCESS_ONE)
         try:
             wait_for_healthz(port, process)
             httpx.get(f"http://127.0.0.1:{port}/api/v1/auth/me", timeout=5)
@@ -154,6 +159,7 @@ def test_ac_wp008_the_api_stops_cleanly_without_a_collector(
             output, _ = process.communicate(timeout=60)
             elapsed = time.monotonic() - start
 
+    assert '"event": "telemetry.exports_cut"' in output
     assert '"event": "app.stopped"' in output
-    assert process.returncode in {0, -signal.SIGTERM}
+    assert process.returncode == 0
     assert elapsed < 5

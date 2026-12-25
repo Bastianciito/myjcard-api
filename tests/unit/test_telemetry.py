@@ -1,11 +1,13 @@
 import io
 import os
+import threading
 from typing import Any
 
 import pytest
 from app import main
 from app.config import Settings
 from app.infra.db.engine import create_app_engine
+from app.infra.observability import telemetry as telemetry_module
 from app.infra.observability.logging import LogConfig, configure_logging
 from app.infra.observability.telemetry import (
     ContainerProbeSampler,
@@ -21,8 +23,9 @@ from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExport
 from opentelemetry.instrumentation._semconv import _OpenTelemetrySemanticConventionStability
 from opentelemetry.instrumentation.asyncpg import AsyncPGInstrumentor
 from opentelemetry.instrumentation.sqlalchemy import SQLAlchemyInstrumentor
+from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace import SpanProcessor, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 from opentelemetry.sdk.trace.sampling import ALWAYS_OFF, ALWAYS_ON, Decision, ParentBased
@@ -121,11 +124,13 @@ async def test_ac5_default_exporters_are_otlp_grpc(
     telemetry = configure_telemetry(app, engine, enabled_settings)
 
     assert telemetry is not None
-    spans, metrics = telemetry.exporters
-    assert isinstance(spans, OTLPSpanExporter)
-    assert isinstance(metrics, OTLPMetricExporter)
-    telemetry.shutdown()
-    await engine.dispose()
+    try:
+        spans, metrics = telemetry.exporters
+        assert isinstance(spans, OTLPSpanExporter)
+        assert isinstance(metrics, OTLPMetricExporter)
+    finally:
+        telemetry.shutdown()
+        await engine.dispose()
 
 
 async def test_ac5_configure_telemetry_uses_otlp_when_nothing_is_injected(
@@ -149,6 +154,60 @@ class StoppableProcessor(SimpleSpanProcessor):
     def shutdown(self) -> None:
         self.stopped = True
         super().shutdown()
+
+
+async def test_ac_wp008_a_stop_in_time_leaves_no_timer_behind(instrumented: FastAPI) -> None:
+    before = set(threading.enumerate())
+    async with serve(instrumented):
+        pass
+
+    new = set(threading.enumerate()) - before
+    timers = [thread for thread in new if isinstance(thread, threading.Timer)]
+    for timer in timers:
+        timer.join(timeout=1)
+    assert not any(timer.is_alive() for timer in timers)
+
+
+class BrokenExporter(InMemorySpanExporter):
+    def shutdown(self) -> None:
+        raise RuntimeError("cannot stop")
+
+
+class EndingExporter(InMemorySpanExporter):
+    def __init__(self) -> None:
+        super().__init__()
+        self.ended = threading.Event()
+
+    def shutdown(self) -> None:
+        self.ended.set()
+
+
+class WaitingProcessor(SpanProcessor):
+    def __init__(self, ended: threading.Event) -> None:
+        self.ended = ended
+        self.was_cut = False
+
+    def shutdown(self) -> None:
+        self.was_cut = self.ended.wait(timeout=5)
+
+
+async def test_ac_wp008_an_exporter_that_cannot_stop_does_not_save_the_next_one(
+    log_stream: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configure_logging(LogConfig(service="x", version="1", env="ci", level="info"), log_stream)
+    monkeypatch.setattr(telemetry_module, "SHUTDOWN_SECONDS", 0.01)
+    last = EndingExporter()
+    processor = WaitingProcessor(last.ended)
+    provider = TracerProvider()
+    provider.add_span_processor(processor)
+
+    Telemetry(FastAPI(), provider, MeterProvider(), (BrokenExporter(), last)).shutdown()
+
+    assert processor.was_cut
+    [failure] = [
+        line for line in log_lines(log_stream) if line["event"] == "telemetry.shutdown_failed"
+    ]
+    assert failure["extra"] == {"step": "BrokenExporter", "error": "RuntimeError"}
 
 
 def exported_values(exporter: InMemorySpanExporter, reader: InMemoryMetricReader) -> str:
