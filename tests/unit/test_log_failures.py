@@ -9,6 +9,7 @@ import structlog
 from app.infra.observability.logging import LogConfig, bind_request, configure_logging
 from fastapi import HTTPException
 from fastapi.exceptions import RequestValidationError
+from opentelemetry.sdk.trace import TracerProvider
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from structlog.stdlib import ProcessorFormatter
 
@@ -93,7 +94,7 @@ def formatter() -> ProcessorFormatter:
 
 def log_with_a_secret() -> None:
     try:
-        raise KeyError(SECRET)
+        raise KeyError(SECRET) from database_error(ValueError())
     except KeyError:
         structlog.get_logger().exception("db.failed", password=SECRET)
         logging.getLogger("uvicorn.error").exception("failed %s", SECRET)
@@ -111,6 +112,9 @@ def test_ac_wp008_a_processor_that_fails_leaves_only_class_names(
         log_with_a_secret()
 
     lines = [json.loads(line) for line in stream.getvalue().splitlines()]
+    chained = ["KeyError", "IntegrityError", "ValueError"]
+    raised_at = f"{__file__}:{log_with_a_secret.__code__.co_firstlineno + 2}"
+    failed_at = f"{__file__}:{failing.__code__.co_firstlineno + 1}"
     assert [line["event"] for line in lines] == ["logging.render_failed"] * 2
     assert lines[0].pop("ts")
     assert lines[0] == {
@@ -120,11 +124,24 @@ def test_ac_wp008_a_processor_that_fails_leaves_only_class_names(
         "env": "prod",
         "event": "logging.render_failed",
         "request_id": "req-1",
-        "extra": {"error": "KeyError", "failure": "RuntimeError"},
+        "extra": {
+            "error": {"classes": chained, "at": raised_at},
+            "failure": {"classes": ["RuntimeError", *chained], "at": failed_at},
+        },
     }
-    assert lines[1]["extra"] == {"error": "KeyError", "failure": "RuntimeError"}
+    assert lines[1]["extra"] == lines[0]["extra"]
     assert SECRET not in stream.getvalue()
     assert capsys.readouterr().err == ""
+
+
+def test_ac_wp008_a_line_that_cannot_be_rendered_keeps_its_trace_id(stream: io.StringIO) -> None:
+    formatter().processors = [failing]
+
+    with TracerProvider().get_tracer("test").start_as_current_span("ingest.batch") as span:
+        structlog.get_logger().error("db.failed")
+
+    line = json.loads(stream.getvalue())
+    assert line["trace_id"] == format(span.get_span_context().trace_id, "032x")
 
 
 def test_ac_wp008_a_library_message_that_cannot_be_built_leaves_only_class_names(
@@ -136,7 +153,8 @@ def test_ac_wp008_a_library_message_that_cannot_be_built_leaves_only_class_names
     logging.getLogger("uvicorn.error").error("count %d", SECRET)
 
     [line] = [json.loads(line) for line in stream.getvalue().splitlines()]
-    assert line["extra"] == {"error": None, "failure": "TypeError"}
+    assert line["extra"]["error"] is None
+    assert line["extra"]["failure"]["classes"] == ["TypeError"]
     assert capsys.readouterr().err == ""
 
 

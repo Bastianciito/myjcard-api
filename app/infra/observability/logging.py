@@ -1,11 +1,13 @@
 import json
 import logging
 import sys
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from itertools import islice
 from typing import IO, override
 
 import structlog
@@ -14,6 +16,7 @@ from structlog.typing import EventDict, Processor, WrappedLogger
 
 from app.domain.principal import Principal
 from app.infra.observability.exceptions import render_exception
+from app.infra.observability.quoted_data import MAX_REPORTED_ERRORS, chain
 from app.infra.observability.redaction import redact
 
 TOP_LEVEL_KEYS = ("trace_id", "span_id", "request_id", "principal", "http")
@@ -61,11 +64,18 @@ def _add_timestamp(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDic
     return event_dict
 
 
-def _add_trace_context(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
+def _trace_context() -> dict[str, str]:
     context = trace.get_current_span().get_span_context()
-    if context.is_valid:
-        event_dict["trace_id"] = format(context.trace_id, "032x")
-        event_dict["span_id"] = format(context.span_id, "016x")
+    if not context.is_valid:
+        return {}
+    return {
+        "trace_id": format(context.trace_id, "032x"),
+        "span_id": format(context.span_id, "016x"),
+    }
+
+
+def _add_trace_context(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
+    event_dict.update(_trace_context())
     return event_dict
 
 
@@ -125,6 +135,14 @@ def _logged_error(record: logging.LogRecord, active: BaseException | None) -> Ba
     return active if exc_info else None
 
 
+def _classes_and_place(error: BaseException) -> dict[str, object]:
+    frames = list(traceback.walk_tb(error.__traceback__))
+    return {
+        "classes": [type(link).__name__ for link in islice(chain(error), MAX_REPORTED_ERRORS)],
+        "at": f"{frames[-1][0].f_code.co_filename}:{frames[-1][1]}" if frames else None,
+    }
+
+
 class SafeFormatter(structlog.stdlib.ProcessorFormatter):
     config: LogConfig
 
@@ -147,12 +165,13 @@ class SafeFormatter(structlog.stdlib.ProcessorFormatter):
             "version": self.config.version,
             "env": self.config.env,
             "event": "logging.render_failed",
+            **_trace_context(),
         }
         if request is not None:
             line["request_id"] = request.request_id
         line["extra"] = {
-            "error": None if error is None else type(error).__name__,
-            "failure": type(failure).__name__,
+            "error": None if error is None else _classes_and_place(error),
+            "failure": _classes_and_place(failure),
         }
         return json.dumps(line)
 
