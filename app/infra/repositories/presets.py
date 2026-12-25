@@ -45,7 +45,7 @@ class Presets:
             )
             .where(DeckPresetRow.id.in_(preset_ids), DeckPresetRow.user_id == self._user_id)
         )
-        return dict((await self._session.execute(query)).tuples().all())
+        return {row.id: row.parameters for row in await self._session.execute(query)}
 
     async def add(self, values: dict[str, object]) -> DeckPresetRow:
         query = (

@@ -208,10 +208,11 @@ async def _check_notes(
     templates: Sequence[Template],
 ) -> None:
     old = {item.id: (item.front, item.back) for item in before.templates}
+    renamed = [field.name for field in fields] != [field.name for field in before.fields]
     changed = {
         item.id: TemplateSource(item.front, item.back)
         for item in templates
-        if (item.front, item.back) != old[item.id]
+        if renamed or (item.front, item.back) != old[item.id]
     }
     if not changed:
         return

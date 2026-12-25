@@ -157,13 +157,8 @@ async def _http_exception(_: Request, error: Exception) -> ProblemResponse:
     )
 
 
-def _encodable(text: str) -> str:
-    return text.encode("utf-8", "replace").decode("utf-8")
-
-
 def _field_error(detail: Mapping[str, Any]) -> FieldError:
-    loc = [_encodable(part) if isinstance(part, str) else part for part in detail["loc"]]
-    return FieldError(loc=loc, msg=_encodable(str(detail["msg"])), type=str(detail["type"]))
+    return FieldError(loc=list(detail["loc"]), msg=str(detail["msg"]), type=str(detail["type"]))
 
 
 def _logged_location(error: FieldError) -> list[str | int]:

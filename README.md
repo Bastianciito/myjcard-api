@@ -2,7 +2,7 @@
 
 HTTP API of myjcard, a personal spaced-repetition web app: notes, cards, FSRS and SM-2 scheduling, image and audio media, and an authenticated REST API. Python 3.13 and FastAPI.
 
-Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz` and the login (`/api/v1/auth/login`, `logout` and `me`), logs JSON lines and answers every error as `application/problem+json`.
+Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz` the login (`/api/v1/auth/login`, `logout` and `me`), and decks, study presets and note types (`/api/v1/decks`, `presets` and `note-types`), logs JSON lines and answers every error as `application/problem+json`.
 
 ## Requirements
 
@@ -33,6 +33,7 @@ just dev
 | `MYJCARD_MEDIA_ROOT` | Media directory (required) |
 | `MYJCARD_MEDIA_DELIVERY` | `x-accel` (default) or `direct`, which only `local` accepts |
 | `MYJCARD_LOG_LEVEL` | `debug`, `info` (default), `warning` or `error` |
+| `MYJCARD_SEED_PASSWORD` | Password of the user that `seed-dev` creates, 15 to 128 characters; read only by that command |
 | `OTEL_SDK_DISABLED` | `true` disables tracing and metrics; the standard `OTEL_EXPORTER_OTLP_*` variables configure the OTLP gRPC exporter |
 
 ## The user
@@ -44,8 +45,15 @@ There is one user. These commands of `myjcard-jobs` ask for everything in the te
 | `just jobs create-user` | Creates the user with the default preset and the five starting note types; fails if there is one. The time zone is a current name of `zone.tab`, such as `America/Santiago` |
 | `just jobs set-password` | Changes the password and closes every session |
 | `just jobs purge-sessions` | Deletes ended sessions and old entries of the access log; needs no terminal |
+| `just jobs seed-dev` | Only with `MYJCARD_ENV=local`: creates `dev@localhost` with `MYJCARD_SEED_PASSWORD`, or uses the user that exists, and the deck `Ejemplo::Japonés`; if the deck is there, it changes nothing |
 
 In production: `docker compose exec api myjcard-jobs create-user`.
+
+## Decks, presets and note types
+
+- Lists take `?cursor=&limit=` (1 to 200, 50 by default) and answer `next_cursor`.
+- A `PATCH` needs `If-Match` with the `ETag` of the resource, which is its `version` in quotes, or `*`; another value gives 412. It changes only what is sent.
+- A change that reads and writes several rows locks first: decks lock the row of the user, note types their own row. The database keeps the rest: `services/refusing.py` turns its refusals into 409 or 422.
 
 ## Recipes
 
