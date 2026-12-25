@@ -1,3 +1,4 @@
+import re
 from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self
@@ -14,6 +15,8 @@ ENV_PREFIX = "MYJCARD_"
 TRUSTED_PROXY = "FORWARDED_ALLOW_IPS"
 SECRETS_DIR = Path("/run/secrets")
 ENV_FILE = Path(".env")
+BROWSER_ORIGIN = re.compile(r"https://([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[1-9][0-9]{0,4})?")
+DEFAULT_HTTPS_PORT = ":443"
 ASYNCPG_SCHEME = "postgresql+asyncpg://"
 
 
@@ -55,6 +58,8 @@ class Settings(BaseSettings):
         bare = not (parts.path or parts.query or parts.fragment or "@" in parts.netloc)
         if parts.scheme != "https" or not parts.hostname or not bare:
             raise ValueError("must be an https origin without credentials or path")
+        if not BROWSER_ORIGIN.fullmatch(value) or value.endswith(DEFAULT_HTTPS_PORT):
+            raise ValueError("must be written as browsers send it: lower case, without port 443")
         return value
 
     @model_validator(mode="after")

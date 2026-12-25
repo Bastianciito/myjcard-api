@@ -110,6 +110,40 @@ def test_ac3_public_origin_must_be_a_bare_https_origin(
     assert "S3cretPw" not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://Cards.example",
+        "HTTPS://cards.example",
+        "https://cards.example:443",
+        "https://cards.example:",
+        "https://cards.example:03000",
+        "https://cards.example:port",
+        "https://ñandú.example",
+        "https://cards.example ",
+    ],
+)
+def test_ac_wp008_an_origin_that_no_browser_sends_is_refused_at_start(
+    local_environment: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    monkeypatch.setenv("MYJCARD_PUBLIC_ORIGIN", origin)
+
+    with pytest.raises(SettingsError, match="as browsers send it: lower case, without port 443"):
+        load_settings(secrets_dir=local_environment / "absent")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://cards.example", "https://cards.example:8443", "https://[::1]:3000"],
+)
+def test_ac_wp008_an_origin_as_browsers_send_it_is_accepted(
+    local_environment: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    monkeypatch.setenv("MYJCARD_PUBLIC_ORIGIN", origin)
+
+    assert load_settings(secrets_dir=local_environment / "absent").public_origin == origin
+
+
 def test_ac3_database_url_must_use_asyncpg(
     local_environment: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
