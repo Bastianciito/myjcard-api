@@ -485,6 +485,7 @@ async def test_ac_wp008_a_change_of_the_clock_moves_no_wait(
     site: Site, visitor: Visitor, hours: int
 ) -> None:
     steady = site.app.state.login_memory.clock = Clock()
+    site.clock.advance(hours=hours)
     for _ in range(5):
         await visitor.login("not the password")
 
