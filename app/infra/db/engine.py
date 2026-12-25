@@ -18,6 +18,15 @@ def create_app_engine(url: str) -> AsyncEngine:
     )
 
 
+def create_job_engine(url: str) -> AsyncEngine:
+    return create_async_engine(
+        url,
+        poolclass=NullPool,
+        hide_parameters=True,
+        connect_args={"timeout": CONNECT_TIMEOUT_SECONDS},
+    )
+
+
 def create_migration_engine(url: str) -> AsyncEngine:
     return async_engine_from_config(
         {"sqlalchemy.url": url},
