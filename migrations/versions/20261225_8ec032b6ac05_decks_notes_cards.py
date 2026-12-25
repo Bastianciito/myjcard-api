@@ -52,11 +52,11 @@ NOTE_TYPES = (
         "standard",
         ("Anverso", "Reverso", "Inversa"),
         (
-            ("Carta 1", "{{Anverso}}", "{{FrontSide}}\n\n{{Reverso}}\n\n{{Inversa}}"),
+            FORWARD,
             (
                 "Carta 2",
                 "{{#Inversa}}{{Reverso}}{{/Inversa}}",
-                "{{FrontSide}}\n\n{{Anverso}}\n\n{{Inversa}}",
+                "{{FrontSide}}\n\n{{Anverso}}",
             ),
         ),
     ),

@@ -64,13 +64,11 @@ STARTING_NOTE_TYPES = (
         "Básica + inversa opcional",
         ("Anverso", "Reverso", "Inversa"),
         (
-            StartingTemplate(
-                "Carta 1", "{{Anverso}}", "{{FrontSide}}\n\n{{Reverso}}\n\n{{Inversa}}"
-            ),
+            StartingTemplate("Carta 1", "{{Anverso}}", "{{FrontSide}}\n\n{{Reverso}}"),
             StartingTemplate(
                 "Carta 2",
                 "{{#Inversa}}{{Reverso}}{{/Inversa}}",
-                "{{FrontSide}}\n\n{{Anverso}}\n\n{{Inversa}}",
+                "{{FrontSide}}\n\n{{Anverso}}",
             ),
         ),
     ),

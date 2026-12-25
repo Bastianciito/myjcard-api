@@ -10,6 +10,7 @@ from app.domain.starting_content import (
 )
 from app.domain.templates import CardTemplate, NoteCards, NoteFields, is_valid_field_name
 
+WORDS = ("uno", "dos", "tres")
 BY_NAME = {note_type.name: note_type for note_type in STARTING_NOTE_TYPES}
 
 
@@ -52,15 +53,15 @@ def test_ac_wp101_the_note_types_have_the_names_and_fields_of_the_spec() -> None
         ("Escucha", {"Audio": "uno", "Transcripción": "dos", "Significado": "tres"}, 1),
     ],
 )
-def test_ac_wp101_each_note_type_makes_its_cards_and_its_back_shows_every_field(
+def test_ac_wp101_each_note_type_makes_its_cards_and_their_backs_show_all_but_inversa(
     name: str, values: dict[str, str], cards: int
 ) -> None:
     shown = shown_cards(BY_NAME[name], values)
 
     assert len(shown) == cards
-    words = [word for word in ("uno", "dos", "tres") if any(word in v for v in values.values())]
+    texts = "".join(text for field, text in values.items() if field != "Inversa")
     for _, back in shown:
-        assert [word for word in words if word not in back] == []
+        assert [word in back for word in WORDS] == [word in texts for word in WORDS]
 
 
 def test_ac_wp101_the_reverse_card_asks_for_the_back() -> None:
