@@ -31,6 +31,13 @@ def writes_an_error(node: ast.AST, errors: set[str]) -> bool:
     return any(writes_an_error(child, errors) for child in ast.iter_child_nodes(node))
 
 
+def reads_the_driver(node: ast.AST) -> bool:
+    return any(
+        isinstance(part, ast.Attribute) and part.attr in DRIVER_ATTRIBUTES
+        for part in ast.walk(node)
+    )
+
+
 def is_output_call(node: ast.Call) -> bool:
     if isinstance(node.func, ast.Attribute):
         return node.func.attr in LOG_METHODS | SPAN_METHODS
@@ -40,7 +47,12 @@ def is_output_call(node: ast.Call) -> bool:
 def error_text_calls(source: str) -> list[int]:
     tree = ast.parse(source)
     errors = caught_names(tree)
-    return [
+    raised = [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Raise) and node.exc and reads_the_driver(node.exc)
+    ]
+    return raised + [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call) and is_output_call(node)
@@ -49,7 +61,7 @@ def error_text_calls(source: str) -> list[int]:
     ]
 
 
-def test_ac_wp008_no_log_or_span_call_of_the_app_writes_the_text_of_an_error() -> None:
+def test_ac_wp008_the_app_never_writes_or_raises_the_text_of_a_driver_error() -> None:
     found = {
         str(path.relative_to(APP)): lines
         for path in APP.rglob("*.py")
@@ -80,6 +92,10 @@ def test_ac_wp008_no_log_or_span_call_of_the_app_writes_the_text_of_an_error() -
         "span.set_status(code, str(error))",
         "span.set_status(Status(code, f'{error}'))",
         "span.update_name(str(error))",
+        "raise RuntimeError(f'gave up: {last.orig}')",
+        "raise RuntimeError(last.params) from None",
+        "raise RuntimeError(*last.args)",
+        "raise last.orig",
     ],
 )
 def test_ac_wp008_the_check_sees_a_planted_error_text(call: str) -> None:
