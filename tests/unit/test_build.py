@@ -127,7 +127,7 @@ def test_ac10_images_are_pinned_by_digest_and_runtime_is_non_root_without_uv() -
     ]
     assert stages["runtime"][-1] == (
         'CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", '
-        '"--port", "8000", "--workers", "1"]'
+        '"--port", "8000", "--workers", "1", "--timeout-graceful-shutdown", "5"]'
     )
 
 
