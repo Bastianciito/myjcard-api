@@ -13,7 +13,7 @@ from opentelemetry.sdk.trace import TracerProvider
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from structlog.stdlib import ProcessorFormatter
 
-SECRET = "FailureLeak1"
+PLANTED = "FailureLeak1"
 
 
 @pytest.fixture
@@ -29,11 +29,11 @@ def stream(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
 
 class UnprintableError(Exception):
     def __str__(self) -> str:
-        raise ValueError(SECRET)
+        raise ValueError(PLANTED)
 
 
 def database_error(context: BaseException) -> IntegrityError:
-    error = IntegrityError("INSERT", {"front": SECRET}, Exception(SECRET))
+    error = IntegrityError("INSERT", {"front": PLANTED}, Exception(PLANTED))
     error.__context__ = context
     return error
 
@@ -45,19 +45,20 @@ def caused(message: str, cause: BaseException) -> RuntimeError:
 
 
 ERRORS: dict[str, Callable[[], Exception]] = {
-    "dict_argument": lambda: database_error(HTTPException(409, {"code": SECRET})),
-    "list_argument": lambda: database_error(ValueError([SECRET, {"nested": [SECRET]}])),
-    "group": lambda: ExceptionGroup("tasks", [database_error(ValueError([SECRET]))]),
+    "dict_argument": lambda: database_error(HTTPException(409, {"code": PLANTED})),
+    "list_argument": lambda: database_error(ValueError([PLANTED, {"nested": [PLANTED]}])),
+    "group": lambda: ExceptionGroup("tasks", [database_error(ValueError([PLANTED]))]),
     "validation": lambda: RequestValidationError(
-        [{"type": "missing", "loc": ("body", "x"), "input": {"password": SECRET}}]
+        [{"type": "missing", "loc": ("body", "x"), "input": {"password": PLANTED}}]
     ),
     "unprintable": UnprintableError,
     "unprintable_below": lambda: database_error(UnprintableError()),
     "quoted_params": lambda: caused(
-        f"failed with {{'front': '{SECRET}'}}", DBAPIError("INSERT", {"front": SECRET}, Exception())
+        f"failed with {{'front': '{PLANTED}'}}",
+        DBAPIError("INSERT", {"front": PLANTED}, Exception()),
     ),
     "quoted_param_value": lambda: caused(
-        f"failed on {SECRET}", DBAPIError("INSERT", [{"front": SECRET}], Exception())
+        f"failed on {PLANTED}", DBAPIError("INSERT", [{"front": PLANTED}], Exception())
     ),
 }
 
@@ -68,19 +69,19 @@ def test_ac_wp008_no_error_loses_its_record_or_reaches_stderr(
 ) -> None:
     error = ERRORS[name]()
 
-    structlog.get_logger().error("db.failed", exc_info=error, note=f"password={SECRET}")
+    structlog.get_logger().error("db.failed", exc_info=error, note=f"password={PLANTED}")
     structlog.get_logger().error("db.failed", error=error)
     logging.getLogger("uvicorn.error").error("failed", exc_info=error)
 
     lines = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert [line["event"] for line in lines] == ["db.failed", "db.failed", "uvicorn.error.log"]
     assert type(error).__name__ in lines[0]["extra"]["exception"]
-    assert SECRET not in stream.getvalue()
+    assert PLANTED not in stream.getvalue()
     assert capsys.readouterr().err == ""
 
 
 def failing(*_: Any) -> Any:
-    raise RuntimeError(SECRET)
+    raise RuntimeError(PLANTED)
 
 
 def formatter() -> ProcessorFormatter:
@@ -94,10 +95,10 @@ def formatter() -> ProcessorFormatter:
 
 def log_with_a_secret() -> None:
     try:
-        raise KeyError(SECRET) from database_error(ValueError())
+        raise KeyError(PLANTED) from database_error(ValueError())
     except KeyError:
-        structlog.get_logger().exception("db.failed", password=SECRET)
-        logging.getLogger("uvicorn.error").exception("failed %s", SECRET)
+        structlog.get_logger().exception("db.failed", password=PLANTED)
+        logging.getLogger("uvicorn.error").exception("failed %s", PLANTED)
 
 
 @pytest.mark.parametrize("position", range(5))
@@ -130,7 +131,7 @@ def test_ac_wp008_a_processor_that_fails_leaves_only_class_names(
         },
     }
     assert lines[1]["extra"] == lines[0]["extra"]
-    assert SECRET not in stream.getvalue()
+    assert PLANTED not in stream.getvalue()
     assert capsys.readouterr().err == ""
 
 
@@ -150,7 +151,7 @@ def test_ac_wp008_a_library_message_that_cannot_be_built_leaves_only_class_names
     root = logging.getLogger()
     root.handlers = [handler for handler in root.handlers if handler.formatter is formatter()]
 
-    logging.getLogger("uvicorn.error").error("count %d", SECRET)
+    logging.getLogger("uvicorn.error").error("count %d", PLANTED)
 
     [line] = [json.loads(line) for line in stream.getvalue().splitlines()]
     assert line["extra"]["error"] is None
