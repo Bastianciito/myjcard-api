@@ -374,18 +374,18 @@ async def test_ac_wp106_two_moves_at_once_leave_no_cycle(shared_api: Api, round_
     api = shared_api
     a = await api.deck("a")
     b = await api.deck("b")
-    await api.deck("under a", a)
-    await api.deck("under b", b)
+    under_a = await api.deck("under a", a)
+    under_b = await api.deck("under b", b)
 
-    first, second = await one_after_the_other(api, move(api, a, b), move(api, b, a))
+    first, second = await one_after_the_other(api, move(api, a, under_b), move(api, b, under_a))
 
-    assert first.status_code == 200
+    assert (first.status_code, second.status_code) == (200, 422)
     assert problem(second) == (422, "deck_cycle")
     assert await shape(api) == {
         "b": (None, 1),
-        "a": ("b", 2),
-        "under a": ("a", 3),
         "under b": ("b", 2),
+        "a": ("under b", 3),
+        "under a": ("a", 4),
     }
 
 
