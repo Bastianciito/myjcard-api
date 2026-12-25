@@ -2,11 +2,13 @@ import io
 import json
 import logging
 
+import asyncpg
 import pytest
 import structlog
 from app.infra.observability.exceptions import exception_message
 from app.infra.observability.logging import LogConfig, configure_logging
 from app.infra.observability.redaction import scrub
+from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
 ROW = 'Failing row contains (DetailRow1, line one\n[SQL: x]\nDetailRow2 "quoted", -1).'
 
@@ -93,3 +95,60 @@ def test_ac8_exception_with_a_detail_that_is_not_text_is_still_logged(stream: io
     structlog.get_logger().error("db.failed", exc_info=error)
 
     assert "RuntimeError: wrapped" in json.loads(stream.getvalue())["extra"]["exception"]
+
+
+DRIVER_TEXTS = [f"DriverText{number}" for number in range(4)]
+
+
+def wrong_argument() -> DBAPIError:
+    try:
+        try:
+            raise ValueError(DRIVER_TEXTS[0])
+        except ValueError as cause:
+            raise asyncpg.DataError(DRIVER_TEXTS[1]) from cause
+    except asyncpg.DataError as driver:
+        error = DBAPIError(DRIVER_TEXTS[2], None, driver)
+        error.__cause__ = driver
+        error.add_note(DRIVER_TEXTS[3])
+        return error
+
+
+def test_ac_wp008_no_link_of_a_database_error_keeps_its_text(stream: io.StringIO) -> None:
+    error = wrong_argument()
+    outer = RuntimeError(f"adapter: {error.__cause__}")
+    outer.__cause__ = error
+
+    structlog.get_logger().error("db.failed", exc_info=outer)
+    structlog.get_logger().error("db.failed", exc_info=ExceptionGroup("tasks", [outer]))
+    structlog.get_logger().error("db.failed", error=outer, errors=[error])
+    logging.getLogger("uvicorn.error").error("failed: %s", error)
+    structlog.get_logger().error("db.failed", reason=str(PendingRollbackError(f"was: {error}")))
+
+    assert "DriverText" not in stream.getvalue()
+    text = json.loads(stream.getvalue().splitlines()[0])["extra"]["exception"]
+    assert "ValueError: [REDACTED]" in text
+    assert "DataError: [REDACTED]" in text
+    assert text.endswith("RuntimeError: [REDACTED]")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "(builtins.ValueError) DriverText",
+        "(sqlalchemy.dialects.postgresql.asyncpg.Error) <class 'asyncpg.X'>: DriverText",
+        "<class 'asyncpg.exceptions.UniqueViolationError'>: DriverText\n[SQL: DriverText]",
+        "asyncpg.exceptions.UniqueViolationError: DriverText",
+        "fastapi.exceptions.ResponseValidationError: DriverText",
+    ],
+)
+def test_ac_wp008_a_database_error_written_as_text_keeps_only_its_class(text: str) -> None:
+    scrubbed = scrub(f"before {text}")
+
+    assert "DriverText" not in scrubbed
+    assert scrubbed.startswith(f"before {text[:12]}")
+
+
+def test_ac_wp008_names_of_modules_in_text_are_not_errors() -> None:
+    text = "asyncpg.connection: open, sqlalchemy.pool: ready"
+
+    assert scrub(text) == text

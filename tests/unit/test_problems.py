@@ -1,5 +1,5 @@
 import io
-from typing import Annotated
+from typing import Annotated, cast
 
 import httpx
 import pytest
@@ -149,3 +149,31 @@ async def test_ac7_structured_http_exception_detail_is_a_problem_of_its_status(
 async def test_ac7_problem_error_rejects_statuses_outside_http(status: int) -> None:
     with pytest.raises(ValueError, match=str(status)):
         ProblemError(status, "nonsense")
+
+
+async def test_ac_wp008_validation_errors_are_logged_by_type_and_loc_only(
+    failing_client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    await failing_client.post("/echo", json={"count": "sensitive-input"})
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.validation_failed"]
+    assert line["extra"] == {
+        "count": 1,
+        "errors": [{"type": "int_parsing", "loc": ["body", "count"]}],
+    }
+    assert "sensitive-input" not in log_stream.getvalue()
+
+
+async def test_ac_wp008_an_invalid_response_is_logged_by_type_and_loc_only(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    @app.get("/invalid-response")
+    async def invalid_response() -> int:
+        return cast("int", "card content")
+
+    response = await client.get("/invalid-response")
+
+    assert response.status_code == 500
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.unhandled_exception"]
+    assert line["extra"]["exception"].endswith("[REDACTED] 1 errors: int_parsing at response")
+    assert "card content" not in log_stream.getvalue()

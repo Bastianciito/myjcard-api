@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from http import HTTPStatus
 from typing import Any
 
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -11,6 +12,7 @@ from starlette.exceptions import HTTPException
 from app.api.context import current_request_id
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+MAX_LOGGED_ERRORS = 20
 SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
     400: "bad_request",
@@ -28,6 +30,9 @@ STATUS_CODES = {
     500: "internal_error",
     503: "service_unavailable",
 }
+
+
+logger = structlog.get_logger()
 
 
 class FieldError(BaseModel):
@@ -132,6 +137,11 @@ async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
     if not isinstance(error, RequestValidationError):
         raise error
     errors = [_field_error(detail) for detail in error.errors()]
+    logger.info(
+        "http.validation_failed",
+        count=len(errors),
+        errors=[{"type": item.type, "loc": item.loc} for item in errors[:MAX_LOGGED_ERRORS]],
+    )
     return problem_response(422, "validation_error", "The request is not valid.", errors)
 
 

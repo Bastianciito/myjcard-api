@@ -105,7 +105,7 @@ untyped_calls_exclude = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["docker", "docker.*"]
+module = ["asyncpg", "docker", "docker.*"]
 ignore_missing_imports = true
 
 [tool.pydantic-mypy]

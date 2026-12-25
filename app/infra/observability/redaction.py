@@ -5,6 +5,7 @@ from typing import Any
 from app.infra.observability.assignments import mask_assignments
 from app.infra.observability.exceptions import exception_message
 from app.infra.observability.json_documents import is_json_document, mask_json_document
+from app.infra.observability.quoted_data import mask_quoted_data
 from app.infra.observability.sensitive_names import REDACTED, is_sensitive
 
 TRUNCATED = "[TRUNCATED]"
@@ -77,7 +78,7 @@ def _mask_url_credentials(text: str) -> str:
 def mask_secrets(value: str, *, truncated: bool = False) -> str:
     if is_json_document(value):
         return mask_json_document(value, mask_secrets)
-    value = _mask_postgres_detail(value)
+    value = _mask_postgres_detail(mask_quoted_data(value))
     value = HEADER_LINE.sub(rf"\g<1>\g<2>{REDACTED}", value)
     value = _mask_validation_inputs(value)
     value = _mask_url_credentials(value)
