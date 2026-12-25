@@ -9,8 +9,9 @@ from typing import Any
 
 import pytest
 from app.api.openapi import export_openapi, render_openapi
-from app.api.problems import ProblemAPI, problem_responses
+from app.api.problems import ContractError, ProblemAPI, problem_responses
 from app.api.v1.params import EntityId
+from pydantic import create_model
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = REPO_ROOT / "openapi.json"
@@ -135,3 +136,53 @@ def test_ac_wp010_problem_fields_that_may_be_absent_have_no_default() -> None:
         if "default" in field
     }
     assert defaults == {"type": "about:blank"}
+
+
+@pytest.mark.parametrize("name", ["Problem", "FieldError"])
+def test_ac_wp008_another_model_with_the_name_of_an_error_model_is_refused(name: str) -> None:
+    api = ProblemAPI()
+    clashing = create_model(name, reason=(str, ...))
+
+    @api.get("/clash", response_model=clashing)
+    async def clash() -> None: ...
+
+    with pytest.raises(ContractError, match=f"another model is named {name}"):
+        api.openapi()
+
+
+def test_ac_wp008_the_contract_can_be_built_more_than_once() -> None:
+    api = ProblemAPI()
+
+    assert api.openapi() == api.openapi()
+
+
+def test_ac_wp008_non_ascii_text_is_exported_as_utf8_in_an_ascii_locale(tmp_path: Path) -> None:
+    script = (
+        "from types import SimpleNamespace\n"
+        "from pathlib import Path\n"
+        "from app.api import openapi\n"
+        "schema = {'info': {'title': 'espa\\u00f1ol \\u732b'}}\n"
+        "openapi.build_api = lambda: SimpleNamespace(openapi=lambda: schema)\n"
+        "openapi.export_openapi(Path('openapi.json'))\n"
+    )
+    environment = {
+        "PATH": os.environ["PATH"],
+        "PYTHONPATH": str(REPO_ROOT),
+        "LC_ALL": "C",
+        "PYTHONUTF8": "0",
+        "PYTHONCOERCECLOCALE": "0",
+        "PYTHONWARNDEFAULTENCODING": "1",
+    }
+
+    result = subprocess.run(
+        [sys.executable, "-W", "error::EncodingWarning:app.api.openapi", "-c", script],
+        cwd=tmp_path,
+        env=environment,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    exported = (tmp_path / "openapi.json").read_bytes()
+    assert "español 猫".encode() in exported
+    assert "EncodingWarning" not in result.stderr

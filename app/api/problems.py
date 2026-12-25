@@ -51,6 +51,10 @@ class Problem(BaseModel):
     errors: list[FieldError] | None = None
 
 
+class ContractError(RuntimeError):
+    pass
+
+
 class ProblemAPI(FastAPI):
     def openapi(self) -> dict[str, Any]:
         schema = super().openapi()
@@ -60,7 +64,9 @@ class ProblemAPI(FastAPI):
             if "default" in field and field["default"] is None:
                 del field["default"]
         schemas = schema.setdefault("components", {}).setdefault("schemas", {})
-        schemas.update(nested, Problem=problem)
+        for name, component in {**nested, Problem.__name__: problem}.items():
+            if schemas.setdefault(name, component) != component:
+                raise ContractError(f"another model is named {name}: rename it")
         return schema
 
 
