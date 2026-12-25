@@ -105,6 +105,10 @@ def _text(value: object) -> str:
     return repr(value)
 
 
+def _is_sensitive_pair(value: Any) -> bool:
+    return len(value) == 2 and isinstance(value[0], str | bytes) and is_sensitive(_text(value[0]))
+
+
 def redact(value: Any) -> Any:
     if isinstance(value, JSON_SCALARS):
         return value
@@ -115,6 +119,8 @@ def redact(value: Any) -> Any:
             if not is_sensitive(_text(key))
         }
     if isinstance(value, list | tuple):
+        if _is_sensitive_pair(value):
+            return [scrub(_text(value[0])), REDACTED]
         return [redact(item) for item in value]
     if isinstance(value, set | frozenset):
         return sorted(scrub(_text(item)) for item in value)
