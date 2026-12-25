@@ -41,7 +41,7 @@ There is one user. These commands of `myjcard-jobs` ask for everything in the te
 
 | Command | Does |
 |---------|------|
-| `just jobs create-user` | Creates the user; fails if there is one. The time zone is a current name of `zone.tab`, such as `America/Santiago` |
+| `just jobs create-user` | Creates the user with the default preset and the five starting note types; fails if there is one. The time zone is a current name of `zone.tab`, such as `America/Santiago` |
 | `just jobs set-password` | Changes the password and closes every session |
 | `just jobs purge-sessions` | Deletes ended sessions and old entries of the access log; needs no terminal |
 
@@ -69,6 +69,8 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 
 - Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules. A router gets its database session from the `Session` dependency; the service commits, and whatever is not committed is rolled back.
 - Integration tests take the app from the `database_app` fixture: everything it commits is rolled back at the end of the test. All its sessions share one connection, so a test with concurrent requests needs a normal app and has to clean up.
+- The database repeats the limits that a column can hold (`app/infra/db/study_models.py`). `alembic check` does not compare CHECK constraints, so a test compares the whole schema that the migrations build with the one that the models declare.
+- The starting preset and note types live in `app/domain/starting_content.py`. The migration that gives them to an existing user keeps its own copy, and a test checks that both are equal. A change of these texts needs a new migration, never an edit of a released one, and then that test has to take the new migration into account.
 - Every route uses `SecuredRoute` as `route_class`, which checks the session, the origin and the CSRF token before it reads the body, and declares `require_scope(...)` or `WebAccess`. A test fails otherwise. It also declares the 400, 401 and 403 that this adds. A body over 1 MB gives 413; a subclass can change `max_body_bytes`.
 - Attempt limits and wait times live in memory, so there is one worker. The networks of past logins, which keep a share of the password checks, are read again from `audit_log` after a restart.
 - Once a request is authenticated, `bind_principal` of `app/api/context.py` puts the user in every log line. It is the only way: a `principal` passed as text is treated as untrusted. Logs keep only the class, SQLSTATE and constraint of a database error, and never request headers.
