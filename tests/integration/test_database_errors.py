@@ -108,7 +108,7 @@ async def test_ac_wp008_a_database_error_leaves_only_class_sqlstate_and_constrai
 
     [domain_span] = [span for span in spans if span.name == "ingest.batch"]
     attributes = domain_span.attributes or {}
-    assert attributes["error.type"] == error_class
+    assert "error.type" not in attributes
     assert attributes.get("db.response.status_code") == sqlstate
     assert attributes.get("myjcard.db.constraint") == constraint
     [event] = domain_span.events

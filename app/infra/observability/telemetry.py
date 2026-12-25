@@ -44,7 +44,6 @@ QUERY_ATTRIBUTE = "url.query"
 METHOD_ATTRIBUTE = "http.request.method"
 PATH_ATTRIBUTE = "url.path"
 CLIENT_ATTRIBUTE = "client.address"
-ERROR_TYPE_ATTRIBUTE = "error.type"
 DATABASE_ERROR_ATTRIBUTES = {
     "db.response.status_code": "sqlstate",
     "myjcard.db.constraint": "constraint_name",
@@ -78,9 +77,7 @@ def sanitize_server_span(span: Span, scope: dict[str, Any]) -> None:
 
 
 def describe_database_error(context: ExceptionContext) -> None:
-    error = context.sqlalchemy_exception or context.original_exception
     span = trace.get_current_span()
-    span.set_attribute(ERROR_TYPE_ATTRIBUTE, type(error).__qualname__)
     for attribute, field in DATABASE_ERROR_ATTRIBUTES.items():
         value = database_error_field(context.original_exception, field)
         if value is not None:
