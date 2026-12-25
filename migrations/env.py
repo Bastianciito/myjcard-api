@@ -3,8 +3,9 @@ import sys
 
 from alembic import context
 from app.config import load_migration_settings
-from app.infra.db.base import SCHEMA, Base
+from app.infra.db.base import SCHEMA
 from app.infra.db.engine import LOCK_TIMEOUT_STATEMENT, create_migration_engine
+from app.infra.db.models import UserRow
 from app.infra.observability.logging import LogConfig, configure_logging
 from app.version import SERVICE_NAME, SERVICE_VERSION
 from sqlalchemy.engine import Connection
@@ -25,7 +26,7 @@ def run_offline(url: str) -> None:
         url=url,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
-        target_metadata=Base.metadata,
+        target_metadata=UserRow.metadata,
         version_table_schema=SCHEMA,
         include_schemas=True,
         include_name=include_name,
@@ -36,7 +37,7 @@ def run_offline(url: str) -> None:
 def run_on_connection(connection: Connection) -> None:
     context.configure(
         connection=connection,
-        target_metadata=Base.metadata,
+        target_metadata=UserRow.metadata,
         version_table_schema=SCHEMA,
         include_schemas=True,
         include_name=include_name,
