@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
 from app.api.context import current_request_id
+from app.domain.refusals import Refusal, RefusalKind
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 MAX_LOGGED_ERRORS = 20
@@ -33,6 +34,14 @@ STATUS_CODES = {
     429: "rate_limited",
     500: "internal_error",
     503: "service_unavailable",
+}
+
+
+REFUSAL_STATUSES = {
+    RefusalKind.INVALID: 422,
+    RefusalKind.NOT_FOUND: 404,
+    RefusalKind.CONFLICT: 409,
+    RefusalKind.STALE: 412,
 }
 
 
@@ -148,11 +157,17 @@ async def _http_exception(_: Request, error: Exception) -> ProblemResponse:
     )
 
 
+def _encodable(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
 def _field_error(detail: Mapping[str, Any]) -> FieldError:
-    return FieldError(loc=list(detail["loc"]), msg=str(detail["msg"]), type=str(detail["type"]))
+    loc = [_encodable(part) if isinstance(part, str) else part for part in detail["loc"]]
+    return FieldError(loc=loc, msg=_encodable(str(detail["msg"])), type=str(detail["type"]))
 
 
-def _logged_location(location: Sequence[str | int]) -> list[str | int]:
+def _logged_location(error: FieldError) -> list[str | int]:
+    location = error.loc[:-1] if error.type == "extra_forbidden" else error.loc
     return [
         LONG_PART if isinstance(part, str) and len(part) > MAX_LOGGED_PART_CHARS else part
         for part in location[:MAX_LOGGED_LOCATION_PARTS]
@@ -167,7 +182,7 @@ async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
         "http.validation_failed",
         count=len(errors),
         errors=[
-            {"type": item.type, "loc": _logged_location(item.loc)}
+            {"type": item.type, "loc": _logged_location(item)}
             for item in errors[:MAX_LOGGED_ERRORS]
         ],
     )
@@ -180,7 +195,19 @@ async def _problem_error(_: Request, error: Exception) -> ProblemResponse:
     return problem_response(error.status, error.code, error.detail, headers=error.headers)
 
 
+async def _refusal(_: Request, error: Exception) -> ProblemResponse:
+    if not isinstance(error, Refusal):
+        raise error
+    errors = [
+        FieldError(loc=list(issue.loc), msg=issue.msg, type=issue.type) for issue in error.issues
+    ]
+    return problem_response(
+        REFUSAL_STATUSES[error.kind], error.code, error.detail, errors=errors or None
+    )
+
+
 def install_problem_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(Refusal, _refusal)
     app.add_exception_handler(HTTPException, _http_exception)
     app.add_exception_handler(RequestValidationError, _validation_error)
     app.add_exception_handler(ProblemError, _problem_error)

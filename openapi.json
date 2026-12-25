@@ -1,6 +1,14 @@
 {
   "components": {
     "schemas": {
+      "Algorithm": {
+        "enum": [
+          "fsrs",
+          "sm2"
+        ],
+        "title": "Algorithm",
+        "type": "string"
+      },
       "CurrentAccess": {
         "properties": {
           "csrf_token": {
@@ -31,6 +39,176 @@
           "csrf_token"
         ],
         "title": "CurrentAccess",
+        "type": "object"
+      },
+      "DeckCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "1 to 100 characters, without '::' and not starting or ending with ':'.",
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null or absent makes a first-level deck.",
+            "title": "Parent Id"
+          },
+          "preset_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Absent takes the preset of the parent, or the default one.",
+            "title": "Preset Id"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DeckCreate",
+        "type": "object"
+      },
+      "DeckDetail": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id"
+          },
+          "preset_id": {
+            "format": "uuid",
+            "title": "Preset Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "parent_id",
+          "preset_id",
+          "version",
+          "created_at"
+        ],
+        "title": "DeckDetail",
+        "type": "object"
+      },
+      "DeckList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeckDetail"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "DeckList",
+        "type": "object"
+      },
+      "DeckStats": {
+        "properties": {
+          "learning": {
+            "title": "Learning",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "review": {
+            "title": "Review",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "learning",
+          "review"
+        ],
+        "title": "DeckStats",
+        "type": "object"
+      },
+      "DeckUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null moves the deck to the first level.",
+            "title": "Parent Id"
+          },
+          "preset_id": {
+            "format": "uuid",
+            "title": "Preset Id",
+            "type": "string"
+          }
+        },
+        "title": "DeckUpdate",
         "type": "object"
       },
       "FieldError": {
@@ -66,6 +244,42 @@
         "title": "FieldError",
         "type": "object"
       },
+      "FieldInput": {
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "description": "1 to 100 characters, saved in NFC without outer spaces.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FieldInput",
+        "type": "object"
+      },
+      "FieldUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "description": "The id of a field of this type; absent makes a new field.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 100 characters, saved in NFC without outer spaces.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "FieldUpdate",
+        "type": "object"
+      },
       "HealthStatus": {
         "properties": {
           "status": {
@@ -77,6 +291,14 @@
         },
         "title": "HealthStatus",
         "type": "object"
+      },
+      "LeechAction": {
+        "enum": [
+          "tag_only",
+          "suspend"
+        ],
+        "title": "LeechAction",
+        "type": "string"
       },
       "LoginRequest": {
         "properties": {
@@ -97,6 +319,616 @@
           "password"
         ],
         "title": "LoginRequest",
+        "type": "object"
+      },
+      "NewOrder": {
+        "enum": [
+          "sequential"
+        ],
+        "title": "NewOrder",
+        "type": "string"
+      },
+      "NewReviewMix": {
+        "enum": [
+          "mix",
+          "reviews_first",
+          "new_first"
+        ],
+        "title": "NewReviewMix",
+        "type": "string"
+      },
+      "NoteKind": {
+        "enum": [
+          "standard",
+          "cloze"
+        ],
+        "title": "NoteKind",
+        "type": "string"
+      },
+      "NoteTypeCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_duplicates": {
+            "default": false,
+            "title": "Allow Duplicates",
+            "type": "boolean"
+          },
+          "css": {
+            "default": "",
+            "description": "Up to 20,000 characters of CSS.",
+            "title": "Css",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/FieldInput"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NoteKind",
+            "default": "standard"
+          },
+          "name": {
+            "description": "1 to 100 characters, saved in NFC without outer spaces.",
+            "title": "Name",
+            "type": "string"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/TemplateInput"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "fields",
+          "templates"
+        ],
+        "title": "NoteTypeCreate",
+        "type": "object"
+      },
+      "NoteTypeDetail": {
+        "properties": {
+          "allow_duplicates": {
+            "title": "Allow Duplicates",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "css": {
+            "title": "Css",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/NoteTypeField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "standard",
+              "cloze"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/NoteTypeTemplate"
+            },
+            "title": "Templates",
+            "type": "array"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "css",
+          "allow_duplicates",
+          "fields",
+          "templates",
+          "version",
+          "created_at"
+        ],
+        "title": "NoteTypeDetail",
+        "type": "object"
+      },
+      "NoteTypeField": {
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "NoteTypeField",
+        "type": "object"
+      },
+      "NoteTypeList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NoteTypeDetail"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "NoteTypeList",
+        "type": "object"
+      },
+      "NoteTypeTemplate": {
+        "properties": {
+          "back": {
+            "title": "Back",
+            "type": "string"
+          },
+          "front": {
+            "title": "Front",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "front",
+          "back"
+        ],
+        "title": "NoteTypeTemplate",
+        "type": "object"
+      },
+      "NoteTypeUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "allow_duplicates": {
+            "title": "Allow Duplicates",
+            "type": "boolean"
+          },
+          "css": {
+            "title": "Css",
+            "type": "string"
+          },
+          "fields": {
+            "description": "All the fields in their new order; absent keeps them.",
+            "items": {
+              "$ref": "#/components/schemas/FieldUpdate"
+            },
+            "maxItems": 50,
+            "minItems": 1,
+            "title": "Fields",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "templates": {
+            "description": "All the templates in their new order; absent keeps them.",
+            "items": {
+              "$ref": "#/components/schemas/TemplateUpdate"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Templates",
+            "type": "array"
+          }
+        },
+        "title": "NoteTypeUpdate",
+        "type": "object"
+      },
+      "PresetCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/Algorithm",
+            "default": "fsrs"
+          },
+          "desired_retention": {
+            "default": 0.9,
+            "maximum": 0.99,
+            "minimum": 0.7,
+            "title": "Desired Retention",
+            "type": "number"
+          },
+          "fsrs_params": {
+            "anyOf": [
+              {
+                "description": "21 weights within the bounds of the FSRS library; null uses its own.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 21,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fsrs Params"
+          },
+          "name": {
+            "description": "1 to 100 characters, saved in NFC without outer spaces.",
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PresetOptionsInput"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PresetCreate",
+        "type": "object"
+      },
+      "PresetDetail": {
+        "properties": {
+          "algorithm": {
+            "enum": [
+              "fsrs",
+              "sm2"
+            ],
+            "title": "Algorithm",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "desired_retention": {
+            "title": "Desired Retention",
+            "type": "number"
+          },
+          "fsrs_params": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fsrs Params"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "is_default": {
+            "title": "Is Default",
+            "type": "boolean"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PresetOptions"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "algorithm",
+          "desired_retention",
+          "options",
+          "fsrs_params",
+          "is_default",
+          "version",
+          "created_at"
+        ],
+        "title": "PresetDetail",
+        "type": "object"
+      },
+      "PresetList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PresetDetail"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "PresetList",
+        "type": "object"
+      },
+      "PresetOptions": {
+        "properties": {
+          "autoplay_audio": {
+            "title": "Autoplay Audio",
+            "type": "boolean"
+          },
+          "bury_interday": {
+            "title": "Bury Interday",
+            "type": "boolean"
+          },
+          "bury_new": {
+            "title": "Bury New",
+            "type": "boolean"
+          },
+          "bury_review": {
+            "title": "Bury Review",
+            "type": "boolean"
+          },
+          "enable_fuzz": {
+            "title": "Enable Fuzz",
+            "type": "boolean"
+          },
+          "learning_steps": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Learning Steps",
+            "type": "array"
+          },
+          "leech_action": {
+            "$ref": "#/components/schemas/LeechAction"
+          },
+          "leech_threshold": {
+            "title": "Leech Threshold",
+            "type": "integer"
+          },
+          "maximum_interval": {
+            "title": "Maximum Interval",
+            "type": "integer"
+          },
+          "new_order": {
+            "$ref": "#/components/schemas/NewOrder"
+          },
+          "new_per_day": {
+            "title": "New Per Day",
+            "type": "integer"
+          },
+          "new_review_mix": {
+            "$ref": "#/components/schemas/NewReviewMix"
+          },
+          "relearning_steps": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Relearning Steps",
+            "type": "array"
+          },
+          "reviews_per_day": {
+            "title": "Reviews Per Day",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new_per_day",
+          "reviews_per_day",
+          "learning_steps",
+          "relearning_steps",
+          "maximum_interval",
+          "enable_fuzz",
+          "bury_new",
+          "bury_review",
+          "bury_interday",
+          "leech_threshold",
+          "leech_action",
+          "autoplay_audio",
+          "new_order",
+          "new_review_mix"
+        ],
+        "title": "PresetOptions",
+        "type": "object"
+      },
+      "PresetOptionsInput": {
+        "additionalProperties": false,
+        "properties": {
+          "autoplay_audio": {
+            "default": true,
+            "title": "Autoplay Audio",
+            "type": "boolean"
+          },
+          "bury_interday": {
+            "default": false,
+            "title": "Bury Interday",
+            "type": "boolean"
+          },
+          "bury_new": {
+            "default": false,
+            "title": "Bury New",
+            "type": "boolean"
+          },
+          "bury_review": {
+            "default": false,
+            "title": "Bury Review",
+            "type": "boolean"
+          },
+          "enable_fuzz": {
+            "default": true,
+            "title": "Enable Fuzz",
+            "type": "boolean"
+          },
+          "learning_steps": {
+            "description": "Seconds.",
+            "items": {
+              "maximum": 31536000.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 10,
+            "title": "Learning Steps",
+            "type": "array"
+          },
+          "leech_action": {
+            "$ref": "#/components/schemas/LeechAction",
+            "default": "tag_only"
+          },
+          "leech_threshold": {
+            "default": 8,
+            "maximum": 9999.0,
+            "minimum": 1.0,
+            "title": "Leech Threshold",
+            "type": "integer"
+          },
+          "maximum_interval": {
+            "default": 36500,
+            "maximum": 36500.0,
+            "minimum": 1.0,
+            "title": "Maximum Interval",
+            "type": "integer"
+          },
+          "new_order": {
+            "$ref": "#/components/schemas/NewOrder",
+            "default": "sequential"
+          },
+          "new_per_day": {
+            "default": 20,
+            "maximum": 9999.0,
+            "minimum": 0.0,
+            "title": "New Per Day",
+            "type": "integer"
+          },
+          "new_review_mix": {
+            "$ref": "#/components/schemas/NewReviewMix",
+            "default": "mix"
+          },
+          "relearning_steps": {
+            "description": "Seconds.",
+            "items": {
+              "maximum": 31536000.0,
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 10,
+            "title": "Relearning Steps",
+            "type": "array"
+          },
+          "reviews_per_day": {
+            "default": 200,
+            "maximum": 9999.0,
+            "minimum": 0.0,
+            "title": "Reviews Per Day",
+            "type": "integer"
+          }
+        },
+        "title": "PresetOptionsInput",
+        "type": "object"
+      },
+      "PresetUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "algorithm": {
+            "$ref": "#/components/schemas/Algorithm"
+          },
+          "desired_retention": {
+            "maximum": 0.99,
+            "minimum": 0.7,
+            "title": "Desired Retention",
+            "type": "number"
+          },
+          "fsrs_params": {
+            "anyOf": [
+              {
+                "description": "21 weights within the bounds of the FSRS library; null uses its own.",
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 21,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fsrs Params"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "options": {
+            "$ref": "#/components/schemas/PresetOptionsInput",
+            "description": "Only the options sent are changed."
+          }
+        },
+        "title": "PresetUpdate",
         "type": "object"
       },
       "Problem": {
@@ -175,6 +1007,66 @@
         ],
         "title": "Scope",
         "type": "string"
+      },
+      "TemplateInput": {
+        "additionalProperties": false,
+        "properties": {
+          "back": {
+            "description": "Up to 20,000 characters, saved in NFC.",
+            "title": "Back",
+            "type": "string"
+          },
+          "front": {
+            "description": "Up to 20,000 characters, saved in NFC.",
+            "title": "Front",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 100 characters, saved in NFC without outer spaces.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "front",
+          "back"
+        ],
+        "title": "TemplateInput",
+        "type": "object"
+      },
+      "TemplateUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "back": {
+            "description": "Up to 20,000 characters, saved in NFC.",
+            "title": "Back",
+            "type": "string"
+          },
+          "front": {
+            "description": "Up to 20,000 characters, saved in NFC.",
+            "title": "Front",
+            "type": "string"
+          },
+          "id": {
+            "description": "The id of a template of this type; absent makes a new template.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "description": "1 to 100 characters, saved in NFC without outer spaces.",
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "front",
+          "back"
+        ],
+        "title": "TemplateUpdate",
+        "type": "object"
       },
       "User": {
         "properties": {
@@ -382,6 +1274,641 @@
         ]
       }
     },
+    "/api/v1/decks": {
+      "get": {
+        "description": "`name` is a full name such as `A::B`, without looking at case; with it the answer has the deck or no item. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error`, `invalid_cursor` or `invalid_deck_name`.",
+        "operationId": "list_decks_api_v1_decks_get",
+        "parameters": [
+          {
+            "description": "Full name of a deck.",
+            "in": "query",
+            "name": "name",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Full name of a deck.",
+              "title": "Name"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Maximum number of items.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List decks or find one by its full name",
+        "tags": [
+          "decks"
+        ]
+      },
+      "post": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found` or `preset_not_found`, 409 `deck_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `deck_too_deep` or `deck_limit_reached`.",
+        "operationId": "create_deck_api_v1_decks_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create a deck",
+        "tags": [
+          "decks"
+        ]
+      }
+    },
+    "/api/v1/decks/{deck_id}": {
+      "delete": {
+        "description": "Only when none of them has cards. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, 409 `deck_not_empty`, 422 `validation_error`.",
+        "operationId": "delete_deck_api_v1_decks__deck_id__delete",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "deck_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Deck Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete a deck and its subdecks",
+        "tags": [
+          "decks"
+        ]
+      },
+      "get": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `deck_not_found`, 422 `validation_error`.",
+        "operationId": "get_deck_api_v1_decks__deck_id__get",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "deck_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Deck Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "One deck",
+        "tags": [
+          "decks"
+        ]
+      },
+      "patch": {
+        "description": "Only what is sent changes; a move takes the subdecks along. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found` or `preset_not_found`, 409 `deck_name_taken` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `deck_cycle` or `deck_too_deep`.",
+        "operationId": "change_deck_api_v1_decks__deck_id__patch",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "deck_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Deck Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the resource, the quoted `version`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The `ETag` of the resource, the quoted `version`.",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Rename or move a deck, or change its preset",
+        "tags": [
+          "decks"
+        ]
+      }
+    },
+    "/api/v1/decks/{deck_id}/stats": {
+      "get": {
+        "description": "`new` and `review` respect the daily limits of the deck, its subdecks and its parents; `learning` counts also the cards due in the next 20 minutes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `deck_not_found`, 422 `validation_error`.",
+        "operationId": "get_deck_stats_api_v1_decks__deck_id__stats_get",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "deck_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Deck Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckStats"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Cards of a deck and its subdecks that wait today",
+        "tags": [
+          "decks"
+        ]
+      }
+    },
     "/api/v1/healthz": {
       "get": {
         "description": "Answers while the process serves HTTP. Needs no authentication.",
@@ -401,6 +1928,955 @@
         "summary": "Liveness probe",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/note-types": {
+      "get": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "operationId": "list_note_types_api_v1_note_types_get",
+        "parameters": [
+          {
+            "description": "The `next_cursor` of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Maximum number of items.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteTypeList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List note types with their fields and templates",
+        "tags": [
+          "note-types"
+        ]
+      },
+      "post": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken`, 413 `content_too_large`, 422 `validation_error`, `invalid_field_name`, `duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, `card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "operationId": "create_note_type_api_v1_note_types_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteTypeCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteTypeDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create a note type",
+        "tags": [
+          "note-types"
+        ]
+      }
+    },
+    "/api/v1/note-types/{note_type_id}": {
+      "delete": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, 409 `note_type_in_use`, 422 `validation_error`.",
+        "operationId": "delete_note_type_api_v1_note_types__note_type_id__delete",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "note_type_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Note Type Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete a note type",
+        "tags": [
+          "note-types"
+        ]
+      },
+      "get": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `note_type_not_found`, 422 `validation_error`.",
+        "operationId": "get_note_type_api_v1_note_types__note_type_id__get",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "note_type_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Note Type Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteTypeDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "One note type",
+        "tags": [
+          "note-types"
+        ]
+      },
+      "patch": {
+        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use` or `duplicates_exist`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` and `too_many_cards`.",
+        "operationId": "change_note_type_api_v1_note_types__note_type_id__patch",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "note_type_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Note Type Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the resource, the quoted `version`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The `ETag` of the resource, the quoted `version`.",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteTypeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteTypeDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Change a note type",
+        "tags": [
+          "note-types"
+        ]
+      }
+    },
+    "/api/v1/presets": {
+      "get": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "operationId": "list_presets_api_v1_presets_get",
+        "parameters": [
+          {
+            "description": "The `next_cursor` of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Maximum number of items.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "List study presets",
+        "tags": [
+          "presets"
+        ]
+      },
+      "post": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `preset_name_taken`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
+        "operationId": "create_preset_api_v1_presets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create a study preset",
+        "tags": [
+          "presets"
+        ]
+      }
+    },
+    "/api/v1/presets/{preset_id}": {
+      "delete": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `default_preset` or `preset_in_use`, 422 `validation_error`.",
+        "operationId": "delete_preset_api_v1_presets__preset_id__delete",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Preset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete a study preset",
+        "tags": [
+          "presets"
+        ]
+      },
+      "patch": {
+        "description": "Only what is sent changes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `preset_name_taken`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
+        "operationId": "change_preset_api_v1_presets__preset_id__patch",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "preset_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Preset Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the resource, the quoted `version`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The `ETag` of the resource, the quoted `version`.",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PresetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Change a study preset",
+        "tags": [
+          "presets"
         ]
       }
     },

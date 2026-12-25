@@ -1,11 +1,13 @@
+from collections import Counter
 from uuid import UUID
 
 import pytest
-from app.domain.queue import CardCounts, DeckTree, StudyDeck
+from app.domain.queue import CardCounts, DeckTree, NewCard, StudyDeck
+from app.domain.queue.builder import within_limits
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from tests.unit.domain.queue.strategies import deck, deck_id, forests
+from tests.unit.domain.queue.strategies import collections, deck, deck_id, forests, new_card
 
 
 def allowances(*decks: StudyDeck) -> dict[int, CardCounts]:
@@ -94,3 +96,33 @@ def test_parent_capping_never_grows_on_the_way_down(
     if parent is not None:
         assert allowance.new <= tree.allowance(parent).new
         assert allowance.reviews <= tree.allowance(parent).reviews
+
+
+@settings(deadline=None, max_examples=400)
+@given(collections())
+def test_ac_wp106_a_counter_is_the_number_of_cards_that_the_queue_would_take(
+    collection: tuple[list[StudyDeck], list[object], UUID],
+) -> None:
+    decks, cards, selected = collection
+    tree = DeckTree(decks)
+    offered = [
+        new_card(number, position=number, in_deck=card.deck_id.int)
+        for number, card in enumerate(cards)
+        if isinstance(card, NewCard)
+    ]
+    inside = [card for card in offered if card.deck_id in tree.subtree(selected)]
+
+    taken = within_limits(inside, tree, lambda counts: counts.new)
+    available = Counter(card.deck_id for card in offered)
+
+    assert tree.capped_count(selected, available, lambda counts: counts.new) == len(taken)
+
+
+def test_ac_wp106_a_counter_is_capped_by_the_deck_its_subdecks_and_its_parents() -> None:
+    tree = DeckTree([deck(1, new=4), deck(2, 1, new=3), deck(3, 2, new=2), deck(4, 2)])
+    available = {deck_id(1): 9, deck_id(2): 1, deck_id(3): 9, deck_id(4): 0}
+
+    assert tree.capped_count(deck_id(2), available, lambda counts: counts.new) == 3
+    assert tree.capped_count(deck_id(3), available, lambda counts: counts.new) == 2
+    assert tree.capped_count(deck_id(4), available, lambda counts: counts.new) == 0
+    assert tree.capped_count(deck_id(1), available, lambda counts: counts.new) == 4

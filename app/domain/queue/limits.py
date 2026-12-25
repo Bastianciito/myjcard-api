@@ -1,5 +1,5 @@
 from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -71,6 +71,24 @@ class DeckTree:
             new=min(counts.new for counts in lineage),
             reviews=min(counts.reviews for counts in lineage),
         )
+
+    def capped_count(
+        self,
+        deck_id: UUID,
+        available: Mapping[UUID, int],
+        limit: Callable[[CardCounts], int],
+    ) -> int:
+        deepest_first = sorted(
+            self.subtree(deck_id), key=lambda below: len(self._lineages[below]), reverse=True
+        )
+        taken: Counter[UUID] = Counter()
+        for current in deepest_first:
+            own = taken[current] + available.get(current, 0)
+            taken[current] = min(own, limit(self.left[current]))
+            parent = self._decks[current].parent_id
+            if parent is not None and current != deck_id:
+                taken[parent] += taken[current]
+        return min(taken[deck_id], *(limit(self.left[above]) for above in self.lineage(deck_id)))
 
     def _find_lineage(self, deck_id: UUID) -> tuple[UUID, ...]:
         lineage: dict[UUID, None] = {}
