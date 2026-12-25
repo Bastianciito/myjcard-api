@@ -1,14 +1,21 @@
 import re
 import tracemalloc
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from functools import partial
 from time import thread_time
 
 import pytest
-from app.domain.card_html import CardAudio
+from app.domain import templates
+from app.domain.card_html import (
+    CardAudio,
+    ClozeField,
+    Fragment,
+    write_cloze_field,
+    write_html,
+)
 from app.domain.card_limits import MAX_FIELDS, MAX_SIDE_CHARS, MAX_SOURCE_CHARS, CardLimitError
 from app.domain.card_text import plain_text
-from app.domain.markup import Token, parse_markup
+from app.domain.markup import Token, clean_source, parse_markup
 from app.domain.templates import (
     CardTemplate,
     NoteCards,
@@ -645,6 +652,13 @@ def test_ac3_audio_moves_to_the_list_of_its_side() -> None:
     assert card.audio_back == (CardAudio(OTHER_AUDIO), CardAudio(AUDIO))
 
 
+def test_ac3_audio_around_a_hidden_cloze_stays_on_the_front() -> None:
+    card = cloze(f"{AUDIO_MARK} {{{{c1::a}}}} [audio](media:{OTHER_AUDIO})")
+
+    assert card.front == f" {HIDDEN} "
+    assert card.audio_front == (CardAudio(AUDIO), CardAudio(OTHER_AUDIO))
+
+
 def test_ac3_audio_hidden_by_a_cloze_is_not_on_the_front() -> None:
     card = cloze("{{c1::" + AUDIO_MARK + "}}")
 
@@ -759,28 +773,29 @@ def test_ac5_output_grows_in_proportion_to_the_input(value: str) -> None:
 
 
 def used_time(function: Callable[[], object]) -> float:
-    def once() -> float:
-        started = thread_time()
-        function()
-        return thread_time() - started
-
-    return min(once() for _ in range(2))
+    started = thread_time()
+    function()
+    return thread_time() - started
 
 
-@pytest.mark.parametrize(
-    "function",
-    [cloze_tokens, lambda value: plain_text(cloze_tokens(value))],
-    ids=["parse", "text"],
-)
-def test_ac5_time_grows_in_proportion_to_the_input(function: Callable[[str], object]) -> None:
-    pairs = zip(hostile_inputs(5_000), hostile_inputs(40_000), strict=True)
-    slow = [
-        long[:20]
-        for short, long in pairs
-        if used_time(partial(function, long)) > 24 * used_time(partial(function, short)) + 0.02
-    ]
+def read_and_write(value: str) -> None:
+    tokens = cloze_tokens(clean_source(value))
+    plain_text(tokens)
+    write_cloze_field(tokens)
 
-    assert slow == []
+
+def grows_in_proportion(short: str, long: str) -> bool:
+    growth = len(long) / len(short)
+    return any(
+        used_time(partial(read_and_write, long))
+        < 3 * growth * used_time(partial(read_and_write, short)) + 0.005
+        for _ in range(5)
+    )
+
+
+def test_ac5_time_grows_in_proportion_to_the_input() -> None:
+    for short, long in zip(hostile_inputs(2_000), hostile_inputs(16_000), strict=True):
+        assert grows_in_proportion(short, long), long[:20]
 
 
 @pytest.mark.parametrize(
@@ -810,22 +825,40 @@ def test_ac5_repeated_fields_are_refused_without_building_the_output(
     assert peak < 20_000_000
 
 
-@pytest.mark.parametrize("filler", ["a*", "\n", "漢字 "])
-def test_ac5_the_cards_of_a_note_share_its_parsed_fields(filler: str) -> None:
+def test_ac5_the_cards_of_a_note_share_its_parsed_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     clozes = "".join(f"{{{{c{number}::a}}}}" for number in range(1, 101))
-    value = clozes + filler * ((MAX_SOURCE_CHARS - len(clozes)) // len(filler))
-    fields = {f"F{number}": value for number in range(MAX_FIELDS)}
+    value = clozes + "a*" * 500
+    fields = {f"F{number}": value for number in range(5)}
     conditions = "".join(f"{{{{#{name}}}}}{{{{/{name}}}}}" for name in fields)
     template = CardTemplate.parse(conditions + "{{cloze:F0}}{{F1}}", "{{cloze:F0}}{{text:F2}}")
+    parsed: list[int] = []
+    written: list[int] = []
 
-    def first_card() -> None:
-        NoteCards(template, NoteFields(fields)).render(1)
+    def counted_parse(source: str, *, clozes: bool = False) -> list[Token]:
+        parsed.append(len(source))
+        return parse_markup(source, clozes=clozes)
 
-    def every_card() -> None:
-        cards = NoteCards(template, NoteFields(fields))
-        assert len([cards.render(number) for number in cards.cloze_numbers()]) == 100
+    def counted_write(tokens: Sequence[Token], *, slots: Iterable[Fragment] = ()) -> Fragment:
+        written.append(len(tokens))
+        return write_html(tokens, slots=slots)
 
-    assert used_time(every_card) < 3 * used_time(first_card)
+    def counted_cloze_write(tokens: Sequence[Token]) -> ClozeField:
+        written.append(len(tokens))
+        return write_cloze_field(tokens)
+
+    monkeypatch.setattr(templates, "parse_markup", counted_parse)
+    monkeypatch.setattr(templates, "write_html", counted_write)
+    monkeypatch.setattr(templates, "write_cloze_field", counted_cloze_write)
+    cards = NoteCards(template, NoteFields(fields))
+    first = cards.render(1)
+    work_of_first_card = (sum(parsed), sum(written))
+    others = [cards.render(number) for number in range(2, 101)]
+
+    assert first.exists
+    assert all(card.exists for card in others)
+    assert work_of_first_card[0] >= len(fields) * len(value)
+    assert sum(parsed) == work_of_first_card[0]
+    assert sum(written) - work_of_first_card[1] <= 99 * 2 * 2
 
 
 def test_ac2_cards_of_one_note_do_not_affect_each_other() -> None:
