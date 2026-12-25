@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import subprocess
@@ -7,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.integration.accounts import delete_accounts
 from tests.integration.conftest import REPO_ROOT, DatabaseServer
 from tests.integration.test_migrations import fetch
 from tests.integration.test_server import server_environment
@@ -24,6 +26,8 @@ NEW_USER = [
 
 @pytest.fixture
 def environment(migrated_database: DatabaseServer) -> Iterator[dict[str, str]]:
+    owner = migrated_database.url("myjcard_owner")
+    asyncio.run(delete_accounts(owner))
     environment = server_environment(MYJCARD_DATABASE_URL=migrated_database.url("myjcard_app"))
     for name in ("MYJCARD_PUBLIC_ORIGIN", "MYJCARD_MEDIA_ROOT", "MYJCARD_MEDIA_DELIVERY"):
         del environment[name]
@@ -33,22 +37,7 @@ def environment(migrated_database: DatabaseServer) -> Iterator[dict[str, str]]:
         "MYJCARD_LOG_LEVEL": "info",
         "LC_ALL": "C.UTF-8",
     }
-    subprocess.run(
-        [sys.executable, "-c", CLEAN, migrated_database.url("myjcard_owner")], check=True
-    )
-
-
-CLEAN = """
-import asyncio, sys
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
-async def clean():
-    engine = create_async_engine(sys.argv[1])
-    async with engine.begin() as connection:
-        await connection.execute(text("TRUNCATE app.users, app.sessions, app.audit_log"))
-    await engine.dispose()
-asyncio.run(clean())
-"""
+    asyncio.run(delete_accounts(owner))
 
 
 def in_terminal(

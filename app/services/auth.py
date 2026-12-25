@@ -14,14 +14,21 @@ from app.domain.auth.sessions import (
     session_digest,
 )
 from app.domain.auth.usernames import normalize_username
+from app.domain.principal import Principal
 from app.infra.db.models import UserRow
 from app.infra.password_checker import PasswordChecker
 from app.infra.repositories.accounts import Accounts, AuditEvent
-from app.services.clock import Clock
+from app.services.clock import Clock, steady_clock
+
+PASSWORD_CHECKS_IF_THE_HASH_CHANGES = 2
 
 logger = structlog.get_logger()
 
 type Sessions = async_sessionmaker[AsyncSession]
+
+
+class HashChanged(Exception):  # noqa: N818
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,6 +49,7 @@ class OpenedSession:
 class LoginMemory:
     guard: LoginGuard = field(default_factory=LoginGuard)
     checker: PasswordChecker = field(default_factory=PasswordChecker)
+    clock: Clock = field(default_factory=steady_clock)
     knows_past_networks: bool = False
 
 
@@ -56,15 +64,15 @@ class AuthService:
     ) -> OpenedSession | None:
         await self._remember_past_networks()
         network = network_of(client.address)
-        with self.memory.guard.check(network, self.clock()):
+        with self.memory.guard.check(network, self.memory.clock()):
             opened = await self._checked(username, password, client, replaced)
             if opened is None:
-                self.memory.guard.failed(network, self.clock())
+                self.memory.guard.failed(network, self.memory.clock())
                 await self._record_failure(username, client)
                 logger.info("auth.login_failed")
                 return None
-            self.memory.guard.succeeded(network, self.clock())
-        logger.info("auth.login_succeeded")
+            self.memory.guard.succeeded(network, self.memory.clock())
+        logger.info("auth.login_succeeded", principal=Principal(opened.user.id))
         return opened
 
     async def current_user(self, session_id: str) -> CurrentUser | None:
@@ -99,6 +107,16 @@ class AuthService:
     async def _checked(
         self, username: str, password: str, client: Client, replaced: str | None
     ) -> OpenedSession | None:
+        for _ in range(PASSWORD_CHECKS_IF_THE_HASH_CHANGES):
+            try:
+                return await self._checked_once(username, password, client, replaced)
+            except HashChanged:
+                continue
+        return None
+
+    async def _checked_once(
+        self, username: str, password: str, client: Client, replaced: str | None
+    ) -> OpenedSession | None:
         async with self.sessions() as session:
             user = await Accounts(session).user_named(normalize_username(username))
         encoded = None if user is None else user.password_hash
@@ -109,14 +127,14 @@ class AuthService:
 
     async def _open_session(
         self, checked_hash: str, renewed: str | None, client: Client, replaced: str | None
-    ) -> OpenedSession | None:
+    ) -> OpenedSession:
         now: datetime = self.clock()
         session_id = new_session_id()
         async with self.sessions.begin() as session:
             accounts = Accounts(session)
             user = await accounts.owner(lock=True)
             if user is None or user.password_hash != checked_hash:
-                return None
+                raise HashChanged
             if renewed is not None:
                 user.password_hash = renewed
             if replaced is not None:

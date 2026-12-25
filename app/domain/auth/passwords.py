@@ -11,7 +11,7 @@ MIN_PASSWORD_CHARS = 15
 MAX_PASSWORD_CHARS = 128
 SALT_BYTES = 16
 KEY_BYTES = 32
-ENCODED = re.compile(r"scrypt\$(\d{1,2})\$(\d{1,2})\$(\d{1,2})\$([\w+/=]+)\$([\w+/=]+)", re.ASCII)
+ENCODED = re.compile(r"scrypt\$(1[4-7])\$(8)\$([1-3])\$([A-Za-z0-9+/]{22}==)\$([A-Za-z0-9+/]{43}=)")
 
 
 class PasswordPolicyError(ValueError):
@@ -64,7 +64,7 @@ class PasswordHash:
     def parse(cls, encoded: str) -> Self:
         match = ENCODED.fullmatch(encoded)
         if match is None:
-            raise ValueError("unknown password hash format")
+            raise ValueError("the password hash is damaged or not supported")
         log2_n, r, p, salt, key = match.groups()
         return cls(ScryptCost(int(log2_n), int(r), int(p)), b64decode(salt), b64decode(key))
 

@@ -9,9 +9,10 @@ from app.domain.auth.networks import Client
 from app.domain.auth.passwords import PasswordHash
 from app.infra.repositories.accounts import Accounts, AuditEvent
 from app.services import accounts
+from app.services.auth import LoginMemory
 from fastapi import FastAPI
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.conftest import LOCAL_ENVIRONMENT
 
@@ -29,6 +30,15 @@ def planted_hash() -> str:
     return str(PasswordHash.create(PLANTED))
 
 
+async def delete_accounts(url: str) -> None:
+    engine = create_async_engine(url, connect_args={"server_settings": {"lock_timeout": "5s"}})
+    try:
+        async with engine.begin() as connection:
+            await connection.execute(text("TRUNCATE app.users, app.sessions, app.audit_log"))
+    finally:
+        await engine.dispose()
+
+
 @dataclass
 class Clock:
     now: datetime = datetime(2026, 12, 25, 12, tzinfo=UTC)
@@ -43,7 +53,6 @@ class Clock:
 @dataclass
 class Site:
     app: FastAPI
-    owner: AsyncEngine
     clock: Clock
 
     async def create_user(self) -> None:
@@ -61,8 +70,16 @@ class Site:
         return visitor(self.app, address)
 
     async def rows(self, statement: str) -> list[tuple[object, ...]]:
-        async with self.owner.connect() as connection:
-            return [tuple(row) for row in await connection.execute(text(statement))]
+        async with self.app.state.session_factory() as session:
+            return [tuple(row) for row in await session.execute(text(statement))]
+
+    async def change(self, statement: str, **values: object) -> None:
+        async with self.app.state.session_factory.begin() as session:
+            await session.execute(text(statement), values)
+
+    def forget_logins(self) -> None:
+        self.app.state.login_memory.checker.close()
+        self.app.state.login_memory = LoginMemory(clock=self.clock)
 
     async def events(self) -> list[tuple[object, ...]]:
         return await self.rows(

@@ -77,16 +77,24 @@ def test_ac_wp008_the_memory_holds_ten_thousand_networks() -> None:
     assert LoginGuard().max_networks == 10_000
 
 
-def test_ac_wp008_only_nine_checks_are_open_and_one_for_each_network() -> None:
+def test_ac_wp008_only_nine_checks_are_open() -> None:
     guard = LoginGuard()
     checks = [guard.check(str(number), START) for number in range(9)]
     for check in checks:
         check.__enter__()
 
-    assert wait(guard, "0", START) == 1
     assert wait(guard, "new", START) == 1
     checks[0].__exit__(None, None, None)
     assert wait(guard, "new", START) == 0
+
+
+def test_ac_wp008_a_network_has_one_check_at_a_time() -> None:
+    guard = LoginGuard()
+
+    with guard.check("a", START):
+        assert wait(guard, "a", START) == 1
+        assert wait(guard, "b", START) == 0
+    assert wait(guard, "a", START) == 0
 
 
 def test_ac_wp008_a_check_that_breaks_frees_its_place() -> None:

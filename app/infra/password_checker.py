@@ -1,7 +1,21 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 
+import structlog
+
 from app.domain.auth.passwords import CURRENT_COST, UNKNOWN_USER, PasswordHash
+
+logger = structlog.get_logger()
+
+
+def _parsed(encoded: str | None) -> PasswordHash | None:
+    if encoded is None:
+        return None
+    try:
+        return PasswordHash.parse(encoded)
+    except ValueError:
+        logger.error("auth.password_hash_damaged")
+        return None
 
 
 class PasswordChecker:
@@ -9,10 +23,11 @@ class PasswordChecker:
         self._one_at_a_time = ThreadPoolExecutor(max_workers=1, thread_name_prefix="scrypt")
 
     async def matches(self, password: str, encoded: str | None) -> bool:
-        stored = UNKNOWN_USER if encoded is None else PasswordHash.parse(encoded)
+        stored = _parsed(encoded)
+        checked = UNKNOWN_USER if stored is None else stored
         loop = asyncio.get_running_loop()
-        found = await loop.run_in_executor(self._one_at_a_time, stored.matches, password)
-        return found and encoded is not None
+        found = await loop.run_in_executor(self._one_at_a_time, checked.matches, password)
+        return found and stored is not None
 
     async def renewed(self, password: str, encoded: str) -> str | None:
         if PasswordHash.parse(encoded).cost == CURRENT_COST:

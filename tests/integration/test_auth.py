@@ -4,20 +4,25 @@ import io
 import json
 import unicodedata
 from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import timedelta
 from http.cookies import SimpleCookie
+from typing import Any
 
 import httpx
 import pytest
 from app import main
 from app.config import Settings
 from app.domain.auth import passwords
+from app.domain.auth.networks import Client
 from app.domain.auth.passwords import PasswordHash, ScryptCost
 from app.infra.password_checker import PasswordChecker
-from app.services import accounts
+from app.infra.repositories.accounts import Accounts
+from app.services import accounts, clock
 from app.services.accounts import AccountError
-from app.services.auth import LoginMemory
+from app.services.clock import steady_clock, utc_now
+from fastapi import FastAPI
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import create_async_engine
 
 from tests.conftest import log_lines
 from tests.integration.accounts import (
@@ -30,27 +35,26 @@ from tests.integration.accounts import (
     Clock,
     Site,
     Visitor,
+    delete_accounts,
 )
 from tests.integration.conftest import DatabaseServer
 
 pytestmark = pytest.mark.anyio
 
 
+@asynccontextmanager
+async def running(app: FastAPI) -> AsyncIterator[Site]:
+    clock = app.state.clock = app.state.login_memory.clock = Clock()
+    async with app.router.lifespan_context(app):
+        yield Site(app, clock)
+
+
 @pytest.fixture
-async def empty_site(
-    settings: Settings, migrated_database: DatabaseServer, log_stream: io.StringIO
-) -> AsyncIterator[Site]:
-    url = type(settings.database_url)(migrated_database.url("myjcard_app"))
-    app = main.create_app(settings.model_copy(update={"database_url": url}))
-    owner = create_async_engine(migrated_database.url("myjcard_owner"))
-    clock = app.state.clock = Clock()
-    try:
-        async with app.router.lifespan_context(app):
-            yield Site(app, owner, clock)
-    finally:
-        async with owner.begin() as connection:
-            await connection.execute(text("TRUNCATE app.users, app.sessions, app.audit_log"))
-        await owner.dispose()
+async def empty_site(log_stream: io.StringIO, database_app: FastAPI) -> AsyncIterator[Site]:
+    async with running(database_app) as empty:
+        for statement in EMPTY:
+            await empty.change(statement)
+        yield empty
 
 
 @pytest.fixture
@@ -60,9 +64,61 @@ async def site(empty_site: Site) -> Site:
 
 
 @pytest.fixture
+async def empty_shared_site(
+    settings: Settings, migrated_database: DatabaseServer, log_stream: io.StringIO
+) -> AsyncIterator[Site]:
+    url = type(settings.database_url)(migrated_database.url("myjcard_app"))
+    owner = migrated_database.url("myjcard_owner")
+    await delete_accounts(owner)
+    try:
+        async with running(
+            main.create_app(settings.model_copy(update={"database_url": url}))
+        ) as empty:
+            yield empty
+    finally:
+        await delete_accounts(owner)
+
+
+@pytest.fixture
+async def shared_site(empty_shared_site: Site) -> Site:
+    await empty_shared_site.add_owner()
+    return empty_shared_site
+
+
+@pytest.fixture
 async def visitor(site: Site) -> AsyncIterator[Visitor]:
     async with site.visitor() as someone:
         yield someone
+
+
+EMPTY = ("DELETE FROM app.sessions", "DELETE FROM app.audit_log", "DELETE FROM app.users")
+STORE_HASH = "UPDATE app.users SET password_hash = :stored"
+GOOD_PARTS = f"{'A' * 22}==${'A' * 43}="
+
+
+def older_hash() -> str:
+    return str(PasswordHash.create(PLANTED, ScryptCost(log2_n=14)))
+
+
+def spied_costs(monkeypatch: pytest.MonkeyPatch) -> list[ScryptCost]:
+    costs: list[ScryptCost] = []
+    derive = passwords._derive
+
+    def spy(password: str, salt: bytes, cost: ScryptCost, length: int) -> bytes:
+        costs.append(cost)
+        return derive(password, salt, cost, length)
+
+    monkeypatch.setattr(passwords, "_derive", spy)
+    return costs
+
+
+BLOCKED = "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0"
+
+
+async def wait_until_blocked(site: Site, task: asyncio.Task[Any]) -> None:
+    async with asyncio.timeout(30):
+        while not task.done() and await site.rows(BLOCKED) == [(0,)]:
+            pass
 
 
 def problem(response: httpx.Response) -> tuple[int, str]:
@@ -84,8 +140,9 @@ async def test_ac_wp008_a_login_opens_a_session_and_answers_like_me(
     me = await visitor.http.get(ME)
     assert me.json() == body
     assert {me.headers["cache-control"], response.headers["cache-control"]} == {"no-store"}
-    principals = {line.get("principal") for line in log_lines(log_stream) if "http" in line}
-    assert principals == {f"user:{body['user']['id']}"}
+    lines = [line for line in log_lines(log_stream) if line["event"].startswith(("auth.", "http."))]
+    assert [line["event"] for line in lines] == ["auth.login_succeeded", *["http.request"] * 2]
+    assert {line["principal"] for line in lines} == {f"user:{body['user']['id']}"}
 
 
 async def test_ac_wp008_the_cookie_is_locked_and_the_database_keeps_only_its_digest(
@@ -127,14 +184,7 @@ async def test_ac_wp008_a_failed_login_never_says_what_was_wrong(
 async def test_ac_wp008_an_unknown_user_costs_a_full_check(
     site: Site, visitor: Visitor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    costs: list[ScryptCost] = []
-    derive = passwords._derive
-
-    def spy(password: str, salt: bytes, cost: ScryptCost, length: int) -> bytes:
-        costs.append(cost)
-        return derive(password, salt, cost, length)
-
-    monkeypatch.setattr(passwords, "_derive", spy)
+    costs = spied_costs(monkeypatch)
 
     await visitor.login(username="nobody")
 
@@ -144,9 +194,7 @@ async def test_ac_wp008_an_unknown_user_costs_a_full_check(
 async def test_ac_wp008_an_older_hash_is_renewed_on_the_next_login(
     site: Site, visitor: Visitor
 ) -> None:
-    old = str(PasswordHash.create(PLANTED, ScryptCost(log2_n=10)))
-    async with site.owner.begin() as connection:
-        await connection.execute(text("UPDATE app.users SET password_hash = :old"), {"old": old})
+    await site.change(STORE_HASH, stored=older_hash())
 
     decomposed = unicodedata.normalize("NFD", PLANTED)
     assert (await visitor.login(password=decomposed)).status_code == 200
@@ -154,6 +202,42 @@ async def test_ac_wp008_an_older_hash_is_renewed_on_the_next_login(
     [(renewed,)] = await site.rows("SELECT password_hash FROM app.users")
     assert str(renewed).startswith("scrypt$17$8$1$")
     assert (await visitor.login()).status_code == 200
+
+
+async def test_ac_wp008_logins_at_once_enter_while_an_older_hash_is_renewed(
+    shared_site: Site,
+) -> None:
+    await shared_site.change(STORE_HASH, stored=older_hash())
+
+    async def attempt(number: int) -> int:
+        async with shared_site.visitor(f"198.51.100.{number}") as someone:
+            return (await someone.login()).status_code
+
+    assert await asyncio.gather(*(attempt(number) for number in range(3))) == [200] * 3
+    assert await shared_site.rows("SELECT count(*) FROM app.sessions") == [(3,)]
+    assert "login.failed" not in [event for event, *_ in await shared_site.events()]
+
+
+@pytest.mark.parametrize(
+    "damaged", ["", "HashLeak1", f"scrypt$17$8$1${'A' * 22}==$QQ==", f"scrypt$20$8$1${GOOD_PARTS}"]
+)
+async def test_ac_wp008_a_damaged_hash_answers_like_a_wrong_password(
+    site: Site,
+    visitor: Visitor,
+    log_stream: io.StringIO,
+    monkeypatch: pytest.MonkeyPatch,
+    damaged: str,
+) -> None:
+    await site.change(STORE_HASH, stored=damaged)
+    costs = spied_costs(monkeypatch)
+
+    refused = await visitor.login()
+
+    assert problem(refused) == (401, "invalid_credentials")
+    assert costs == [passwords.CURRENT_COST]
+    [line] = [line for line in log_lines(log_stream) if line["level"] == "error"]
+    assert line["event"] == "auth.password_hash_damaged"
+    assert not damaged or damaged not in log_stream.getvalue()
 
 
 async def test_ac_wp008_a_login_replaces_the_session_of_its_cookie(
@@ -321,8 +405,22 @@ async def test_ac_wp008_an_ipv6_network_shares_its_attempts(site: Site) -> None:
         assert (await someone.login()).status_code == 200
 
 
+async def flood(site: Site, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refuse(self: PasswordChecker, password: str, encoded: str | None) -> bool:
+        return False
+
+    answers = []
+    with monkeypatch.context() as fast:
+        fast.setattr(PasswordChecker, "matches", refuse)
+        for number in range(25):
+            async with site.visitor(f"198.51.100.{number}") as bot:
+                answers.append((await bot.login("not the password")).status_code)
+    assert set(answers[:11]) == {401}
+    assert set(answers[-5:]) == {429}
+
+
 async def test_ac_wp008_checks_run_one_at_a_time_without_stopping_the_api(
-    site: Site, visitor: Visitor, monkeypatch: pytest.MonkeyPatch
+    shared_site: Site, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     running = most = 0
     started = asyncio.Event()
@@ -340,17 +438,18 @@ async def test_ac_wp008_checks_run_one_at_a_time_without_stopping_the_api(
             running -= 1
 
     monkeypatch.setattr(PasswordHash, "matches", spy)
-    monkeypatch.setattr(site.app.state.login_memory, "knows_past_networks", True)
+    monkeypatch.setattr(shared_site.app.state.login_memory, "knows_past_networks", True)
 
     async def attempt(address: str) -> int:
-        async with site.visitor(address) as someone:
+        async with shared_site.visitor(address) as someone:
             return (await someone.login("not the password")).status_code
 
     addresses = [f"198.51.100.{number}" for number in range(12)]
     logins = [asyncio.create_task(attempt(address)) for address in [*addresses, addresses[0]]]
     async with asyncio.timeout(30):
         await started.wait()
-        assert (await visitor.http.get("/api/v1/healthz")).status_code == 200
+        async with shared_site.visitor() as visitor:
+            assert (await visitor.http.get("/api/v1/healthz")).status_code == 200
         assert not any(login.done() and login.result() == 401 for login in logins)
         answers = await asyncio.gather(*logins)
 
@@ -358,24 +457,75 @@ async def test_ac_wp008_checks_run_one_at_a_time_without_stopping_the_api(
     assert sorted(answers) == [401] * 9 + [429] * 4
 
 
+async def test_ac_wp008_one_network_has_one_check_at_a_time(shared_site: Site) -> None:
+    async with (
+        shared_site.visitor("2001:db8:0:1::1") as first,
+        shared_site.visitor("2001:db8:0:1::2") as second,
+    ):
+        answers = await asyncio.gather(first.login(), second.login())
+
+    assert sorted(answer.status_code for answer in answers) == [200, 429]
+    [refused] = [answer for answer in answers if answer.status_code == 429]
+    assert refused.headers["retry-after"] == "1"
+
+
+async def test_ac_wp008_a_success_clears_the_failures_and_makes_the_network_known(
+    site: Site, visitor: Visitor, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for password in [*["not the password"] * 4, PLANTED, *["not the password"] * 4]:
+        await visitor.login(password)
+
+    await flood(site, monkeypatch)
+
+    assert (await visitor.login()).status_code == 200
+
+
+@pytest.mark.parametrize("hours", [-1, 1])
+async def test_ac_wp008_a_change_of_the_clock_moves_no_wait(
+    site: Site, visitor: Visitor, hours: int
+) -> None:
+    steady = site.app.state.login_memory.clock = Clock()
+    for _ in range(5):
+        await visitor.login("not the password")
+
+    site.clock.advance(hours=hours)
+    refused = await visitor.login()
+
+    assert (refused.status_code, refused.headers["retry-after"]) == (429, "60")
+    steady.advance(minutes=1)
+    assert (await visitor.login()).status_code == 200
+
+
+def test_ac_wp008_the_clock_of_the_waits_ignores_the_clock_of_the_system(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seconds = 100.0
+    monkeypatch.setattr(clock, "monotonic", lambda: seconds)
+    now = steady_clock()
+    start = now()
+    monkeypatch.setattr(clock, "utc_now", lambda: utc_now() - timedelta(hours=1))
+    seconds += 90
+
+    assert now() - start == timedelta(seconds=90)
+    assert abs(start - utc_now()) < timedelta(minutes=1)
+
+
+async def test_ac_wp008_the_password_checker_stops_with_the_app(database_app: FastAPI) -> None:
+    async with running(database_app):
+        pass
+
+    with pytest.raises(RuntimeError, match="shutdown"):
+        await database_app.state.login_memory.checker.matches(PLANTED, None)
+
+
 async def test_ac_wp008_a_known_network_enters_during_a_flood_also_after_a_restart(
     site: Site, visitor: Visitor, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await visitor.login()
-    site.app.state.login_memory.checker.close()
-    site.app.state.login_memory = LoginMemory()
+    site.forget_logins()
     site.clock.advance(days=179)
 
-    async def refuse(self: PasswordChecker, password: str, encoded: str | None) -> bool:
-        return False
-
-    with monkeypatch.context() as fast:
-        fast.setattr(PasswordChecker, "matches", refuse)
-        answers = []
-        for number in range(25):
-            async with site.visitor(f"198.51.100.{number}") as bot:
-                answers.append((await bot.login("not the password")).status_code)
-    assert answers == [401] * 20 + [429] * 5
+    await flood(site, monkeypatch)
 
     async with site.visitor("203.0.113.1") as stranger:
         assert (await stranger.login()).status_code == 429
@@ -400,6 +550,39 @@ async def test_ac_wp008_a_password_change_during_a_login_opens_no_session(
     assert await site.rows("SELECT count(*) FROM app.sessions") == [(0,)]
 
 
+async def test_ac_wp008_a_login_waits_for_a_password_change_that_has_not_ended(
+    shared_site: Site,
+) -> None:
+    changed = str(PasswordHash.create("another long password", ScryptCost(log2_n=14)))
+    async with shared_site.visitor() as someone:
+        async with shared_site.app.state.session_factory.begin() as session:
+            await session.execute(text(STORE_HASH), {"stored": changed})
+            login = asyncio.create_task(someone.login())
+            await wait_until_blocked(shared_site, login)
+            assert not login.done()
+        assert (await login).status_code == 401
+    assert await shared_site.rows("SELECT count(*) FROM app.sessions") == [(0,)]
+
+
+async def test_ac_wp008_a_password_change_waits_for_a_login_and_closes_its_session(
+    shared_site: Site,
+) -> None:
+    sessions = shared_site.app.state.session_factory
+    async with sessions.begin() as session:
+        repository = Accounts(session)
+        user = await repository.owner(lock=True)
+        assert user is not None
+        change = asyncio.create_task(
+            accounts.set_password(sessions, shared_site.clock, "another long password")
+        )
+        await wait_until_blocked(shared_site, change)
+        assert not change.done()
+        await repository.add_session(user.id, bytes(32), Client(), shared_site.clock())
+
+    assert await change == 1
+    assert await shared_site.rows("SELECT count(*) FROM app.sessions") == [(0,)]
+
+
 async def test_ac_wp008_a_new_password_closes_every_session(site: Site, visitor: Visitor) -> None:
     await visitor.login()
     sessions = site.app.state.session_factory
@@ -412,16 +595,16 @@ async def test_ac_wp008_a_new_password_closes_every_session(site: Site, visitor:
     assert ("password.changed", True, None, None) in await site.events()
 
 
-async def test_ac_wp008_two_create_user_at_once_leave_one_user(empty_site: Site) -> None:
+async def test_ac_wp008_two_create_user_at_once_leave_one_user(empty_shared_site: Site) -> None:
     results = await asyncio.gather(
-        *(empty_site.create_user() for _ in range(2)), return_exceptions=True
+        *(empty_shared_site.create_user() for _ in range(2)), return_exceptions=True
     )
 
     [error] = [result for result in results if result is not None]
     assert isinstance(error, AccountError)
     assert error.__suppress_context__
-    assert await empty_site.rows("SELECT count(*) FROM app.users") == [(1,)]
-    assert await empty_site.events() == [("user.created", True, None, None)]
+    assert await empty_shared_site.rows("SELECT count(*) FROM app.users") == [(1,)]
+    assert await empty_shared_site.events() == [("user.created", True, None, None)]
 
 
 async def test_ac_wp008_the_database_itself_refuses_a_second_user(site: Site) -> None:
@@ -468,12 +651,10 @@ async def test_ac_wp008_old_entries_are_purged_by_the_job_and_by_each_login(
     visitor: Visitor,
     by_login: bool,  # noqa: FBT001
 ) -> None:
-    async with site.owner.begin() as connection:
-        for statement in (OVERDUE, OLD_SESSIONS):
-            await connection.execute(
-                text(statement.replace(":now", "CAST(:now AS timestamptz)")),
-                {"now": site.clock.now},
-            )
+    for statement in (OVERDUE, OLD_SESSIONS):
+        await site.change(
+            statement.replace(":now", "CAST(:now AS timestamptz)"), now=site.clock.now
+        )
 
     if by_login:
         await visitor.login()

@@ -9,7 +9,7 @@ from app.domain.auth.passwords import (
     check_new_password,
 )
 
-CHEAP = ScryptCost(log2_n=4)
+CHEAP = ScryptCost(log2_n=14)
 PASSWORD = "contraseña de prueba"
 
 
@@ -53,13 +53,36 @@ def test_ac_wp008_a_new_password_outside_the_policy_is_refused(password: str) ->
     assert "aaaa" not in str(raised.value)
 
 
-@pytest.mark.parametrize("encoded", ["", "plain", "argon2$1$1$1$aa$aa", "scrypt$17$8$1$$"])
-def test_ac_wp008_an_unknown_hash_format_is_refused(encoded: str) -> None:
-    with pytest.raises(ValueError, match="unknown password hash format"):
+SALT = f"{'A' * 22}=="
+KEY = f"{'A' * 43}="
+DAMAGED = [
+    "",
+    "plain",
+    "scrypt$17$8$1$$",
+    f"argon2$17$8$1${SALT}${KEY}",
+    f"scrypt$17$8$1${SALT}$QQ==",
+    f"scrypt$17$8$1$QQ==${KEY}",
+    f"scrypt$17$8$1${SALT}${'A' * 44}",
+    f"scrypt$17$8$1${SALT}${KEY}\n",
+    f"scrypt$13$8$1${SALT}${KEY}",
+    f"scrypt$18$8$1${SALT}${KEY}",
+    f"scrypt$17$9$1${SALT}${KEY}",
+    f"scrypt$17$8$0${SALT}${KEY}",
+    f"scrypt$17$8$4${SALT}${KEY}",
+]
+
+
+def test_ac_wp008_a_whole_hash_is_accepted() -> None:
+    assert PasswordHash.parse(f"scrypt$17$8$1${SALT}${KEY}").key == bytes(32)
+
+
+@pytest.mark.parametrize("encoded", DAMAGED)
+def test_ac_wp008_a_damaged_or_unknown_hash_is_refused(encoded: str) -> None:
+    with pytest.raises(ValueError, match="damaged or not supported"):
         PasswordHash.parse(encoded)
 
 
 def test_ac_wp008_the_representation_of_a_hash_shows_no_key() -> None:
     stored = PasswordHash.create(PASSWORD, CHEAP)
 
-    assert repr(stored) == "PasswordHash(ScryptCost(log2_n=4, r=8, p=1))"
+    assert repr(stored) == "PasswordHash(ScryptCost(log2_n=14, r=8, p=1))"
