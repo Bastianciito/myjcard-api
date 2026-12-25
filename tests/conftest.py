@@ -26,6 +26,11 @@ NETWORK_CLIENT = ("192.0.2.10", 51234)
 LOOPBACK_CLIENT = ("127.0.0.1", 51234)
 
 
+@pytest.fixture(autouse=True)
+def hooks_of_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(observability_logging, "log_what_python_prints", lambda: None)
+
+
 @pytest.fixture
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     for name in list(os.environ):

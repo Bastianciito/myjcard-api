@@ -154,6 +154,39 @@ def test_ac_wp008_a_span_hides_an_error_whose_database_context_is_suppressed(
     assert "in fail\n" in str(attributes["exception.stacktrace"])
 
 
+def test_ac_wp008_the_status_is_hidden_when_the_span_does_not_record_the_error(
+    tracer: Tracer, exporter: InMemorySpanExporter
+) -> None:
+    def fail() -> None:
+        try:
+            raise asyncpg.DataError("invalid input: 'SpanRow1'")
+        except asyncpg.DataError as error:
+            raise RuntimeError(f"adapter: {error}") from None
+
+    with (
+        pytest.raises(RuntimeError),
+        tracer.start_as_current_span("ingest.batch", record_exception=False),
+    ):
+        fail()
+
+    [span] = exporter.get_finished_spans()
+    assert span.events == ()
+    assert (span.status.status_code, span.status.description) == (StatusCode.ERROR, "[REDACTED]")
+
+
+def test_ac_wp008_handling_a_database_error_does_not_change_a_good_status(
+    tracer: Tracer, exporter: InMemorySpanExporter
+) -> None:
+    with tracer.start_as_current_span("ingest.batch") as span:
+        try:
+            raise asyncpg.DataError("invalid input: 'SpanRow1'")
+        except asyncpg.DataError:
+            span.set_status(StatusCode.OK)
+
+    [finished] = exporter.get_finished_spans()
+    assert finished.status.status_code is StatusCode.OK
+
+
 @pytest.mark.parametrize("library", ["asyncpg", "sqlalchemy"])
 def test_ac_wp008_database_instrumentation_never_describes_its_failure(
     exporter: InMemorySpanExporter, library: str
