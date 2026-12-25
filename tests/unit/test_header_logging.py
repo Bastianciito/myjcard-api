@@ -104,6 +104,15 @@ async def test_ac_wp008_request_headers_never_reach_the_log(
     assert "HeaderLeak" not in log_stream.getvalue()
 
 
+def test_ac_wp008_the_place_of_a_validation_error_is_not_a_header() -> None:
+    logged = {"loc": ["cookie", "__Host-session"], "header": ["cookie", "HeaderLeak1"]}
+
+    assert redact(logged) == {
+        "loc": ["cookie", "__Host-session"],
+        "header": ["cookie", "[REDACTED]"],
+    }
+
+
 def test_ac_wp008_a_name_and_value_pair_with_a_sensitive_name_is_masked() -> None:
     raw = [(b"cookie", b"a=HeaderLeak1"), ("X-CSRF-Token", "HeaderLeak2"), (b"accept", b"*/*")]
 

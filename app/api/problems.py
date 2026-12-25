@@ -16,6 +16,7 @@ MAX_LOGGED_ERRORS = 20
 MAX_LOGGED_LOCATION_PARTS = 8
 MAX_LOGGED_PART_CHARS = 64
 LONG_PART = "[TRUNCATED]"
+NOT_STORED = {"Cache-Control": "no-store"}
 SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
     400: "bad_request",
@@ -79,7 +80,13 @@ def problem_responses(*statuses: int) -> dict[int | str, dict[str, Any]]:
 
 
 class ProblemError(Exception):
-    def __init__(self, status: int, code: str, detail: str | None = None) -> None:
+    def __init__(
+        self,
+        status: int,
+        code: str,
+        detail: str | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> None:
         try:
             HTTPStatus(status)
         except ValueError:
@@ -88,6 +95,7 @@ class ProblemError(Exception):
         self.status = status
         self.code = code
         self.detail = detail
+        self.headers = headers
 
 
 class ProblemResponse(JSONResponse):
@@ -115,7 +123,9 @@ def problem_response(
         errors=list(errors) if errors is not None else None,
     )
     return ProblemResponse(
-        problem.model_dump(exclude_none=True), status_code=status, headers=headers
+        problem.model_dump(exclude_none=True),
+        status_code=status,
+        headers={**NOT_STORED, **(headers or {})},
     )
 
 
@@ -167,7 +177,7 @@ async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
 async def _problem_error(_: Request, error: Exception) -> ProblemResponse:
     if not isinstance(error, ProblemError):
         raise error
-    return problem_response(error.status, error.code, error.detail)
+    return problem_response(error.status, error.code, error.detail, headers=error.headers)
 
 
 def install_problem_handlers(app: FastAPI) -> None:

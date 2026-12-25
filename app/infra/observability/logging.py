@@ -1,6 +1,7 @@
 import json
 import logging
 import sys
+import threading
 import traceback
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
@@ -8,6 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import islice
+from types import TracebackType
 from typing import IO, override
 
 import structlog
@@ -212,6 +214,23 @@ def _formatter(config: LogConfig) -> structlog.stdlib.ProcessorFormatter:
     return formatter
 
 
+def _log_uncaught(
+    _: type[BaseException], error: BaseException | None, __: TracebackType | None
+) -> None:
+    if error is not None and not isinstance(error, SystemExit):
+        structlog.get_logger().critical("process.uncaught_error", exc_info=error)
+
+
+def _log_uncaught_in_thread(failure: threading.ExceptHookArgs) -> None:
+    _log_uncaught(failure.exc_type, failure.exc_value, failure.exc_traceback)
+
+
+def log_what_python_prints() -> None:
+    logging.captureWarnings(capture=True)
+    sys.excepthook = _log_uncaught
+    threading.excepthook = _log_uncaught_in_thread
+
+
 def configure_logging(config: LogConfig, stream: IO[str] | None = None) -> None:
     handler = SafeStreamHandler(stream if stream is not None else sys.stdout)
     handler.setFormatter(_formatter(config))
@@ -234,6 +253,7 @@ def configure_logging(config: LogConfig, stream: IO[str] | None = None) -> None:
         wrapper_class=structlog.stdlib.BoundLogger,
         cache_logger_on_first_use=False,
     )
+    log_what_python_prints()
 
 
 @contextmanager

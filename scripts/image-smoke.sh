@@ -10,10 +10,14 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo, available_timezones
 
+from app.infra.timezones import current_time_zones
+
 january, july = datetime(2026, 1, 1), datetime(2026, 7, 1)
 santiago = ZoneInfo("America/Santiago")
 known = available_timezones() >= {"UTC", "America/Argentina/Buenos_Aires", "Asia/Tokyo"}
-sys.exit(not known or santiago.utcoffset(january) == santiago.utcoffset(july))
+current = current_time_zones()
+listed = "America/Santiago" in current and "America/Buenos_Aires" not in current
+sys.exit(not known or not listed or santiago.utcoffset(january) == santiago.utcoffset(july))
 '
 installer_paths=('(' -name pip -o -name 'pip[0-9-]*' -o -name ensurepip ')')
 system_tools=(

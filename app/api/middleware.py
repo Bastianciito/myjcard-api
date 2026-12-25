@@ -7,6 +7,7 @@ import structlog
 from fastapi.routing import iter_route_contexts
 from starlette.applications import Starlette
 from starlette.datastructures import MutableHeaders
+from starlette.requests import ClientDisconnect
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.api.context import RequestLog, current_request_id, current_request_log
@@ -65,6 +66,8 @@ class RequestContextMiddleware:
                 current_request_log.set(request_log)
                 try:
                     await self.app(scope, receive, send_with_request_id)
+                except ClientDisconnect:
+                    logger.info("http.client_left")
                 except Exception:
                     http = self._http(scope, None)
                     logger.exception("http.unhandled_exception", http=http)

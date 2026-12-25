@@ -1,3 +1,5 @@
+import re
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
@@ -10,8 +12,11 @@ MediaDelivery = Literal["x-accel", "direct"]
 LogLevel = Literal["debug", "info", "warning", "error"]
 
 ENV_PREFIX = "MYJCARD_"
+TRUSTED_PROXY = "FORWARDED_ALLOW_IPS"
 SECRETS_DIR = Path("/run/secrets")
 ENV_FILE = Path(".env")
+BROWSER_ORIGIN = re.compile(r"https://([a-z0-9._-]+|\[[0-9a-f:.]+\])(:[1-9][0-9]{0,4})?")
+DEFAULT_HTTPS_PORT = ":443"
 ASYNCPG_SCHEME = "postgresql+asyncpg://"
 
 
@@ -53,6 +58,8 @@ class Settings(BaseSettings):
         bare = not (parts.path or parts.query or parts.fragment or "@" in parts.netloc)
         if parts.scheme != "https" or not parts.hostname or not bare:
             raise ValueError("must be an https origin without credentials or path")
+        if not BROWSER_ORIGIN.fullmatch(value) or value.endswith(DEFAULT_HTTPS_PORT):
+            raise ValueError("must be written as browsers send it: lower case, without port 443")
         return value
 
     @model_validator(mode="after")
@@ -60,6 +67,24 @@ class Settings(BaseSettings):
         if self.media_delivery == "direct" and self.env != "local":
             raise ValueError("MYJCARD_MEDIA_DELIVERY=direct is only allowed when MYJCARD_ENV=local")
         return self
+
+
+class JobSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix=ENV_PREFIX,
+        env_file=ENV_FILE,
+        extra="ignore",
+        frozen=True,
+    )
+
+    env: Environment
+    database_url: SecretStr
+    log_level: LogLevel = "info"
+
+    @field_validator("database_url")
+    @classmethod
+    def _database_url_uses_asyncpg(cls, value: SecretStr) -> SecretStr:
+        return _require_asyncpg_url(value)
 
 
 class MigrationSettings(BaseSettings):
@@ -99,6 +124,17 @@ def _describe(error: ValidationError) -> str:
     return "invalid settings: " + "; ".join(problems)
 
 
+def check_trusted_proxy(env: Environment, value: str | None) -> None:
+    if env != "prod":
+        return
+    try:
+        is_one_address = not ip_address(value or "").is_unspecified
+    except ValueError:
+        is_one_address = False
+    if not is_one_address:
+        raise SettingsError(f"invalid settings: {TRUSTED_PROXY} (must be exactly one IP address)")
+
+
 def _existing(secrets_dir: Path) -> Path | None:
     return secrets_dir if secrets_dir.is_dir() else None
 
@@ -106,6 +142,13 @@ def _existing(secrets_dir: Path) -> Path | None:
 def load_settings(secrets_dir: Path = SECRETS_DIR) -> Settings:
     try:
         return Settings(_secrets_dir=_existing(secrets_dir))
+    except ValidationError as error:
+        raise SettingsError(_describe(error)) from None
+
+
+def load_job_settings(secrets_dir: Path = SECRETS_DIR) -> JobSettings:
+    try:
+        return JobSettings(_secrets_dir=_existing(secrets_dir))
     except ValidationError as error:
         raise SettingsError(_describe(error)) from None
 

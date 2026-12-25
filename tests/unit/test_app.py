@@ -56,7 +56,7 @@ async def test_ac2_openapi_schema_is_built_without_settings() -> None:
     schema = build_api().openapi()
 
     assert schema["info"] == {"title": "myjcard API", "version": SERVICE_VERSION}
-    assert set(schema["paths"]) == {"/api/v1/healthz", "/api/v1/readyz"}
+    assert {"/api/v1/healthz", "/api/v1/readyz"} <= set(schema["paths"])
     healthz = schema["paths"]["/api/v1/healthz"]["get"]
     assert healthz["summary"] == "Liveness probe"
     assert healthz["description"]

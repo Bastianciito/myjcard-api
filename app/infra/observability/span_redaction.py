@@ -1,3 +1,4 @@
+import sys
 from typing import override
 
 from opentelemetry.context import Context
@@ -6,7 +7,7 @@ from opentelemetry.semconv.attributes.exception_attributes import (
     EXCEPTION_MESSAGE,
     EXCEPTION_STACKTRACE,
 )
-from opentelemetry.trace import Status
+from opentelemetry.trace import Status, StatusCode
 from opentelemetry.util.types import AnyValue, Attributes
 
 from app.infra.observability.exceptions import render_exception
@@ -46,6 +47,19 @@ def _record_without_quoted_data(span: Span) -> None:
         record(exception, attributes, timestamp, escaped)
 
     vars(span)["record_exception"] = record_exception
+
+
+def _describe_without_quoted_data(span: Span) -> None:
+    describe = span.set_status
+
+    def set_status(status: Status | StatusCode, description: str | None = None) -> None:
+        error = sys.exception()
+        if error is not None and quotes_data(error):
+            code = status.status_code if isinstance(status, Status) else status
+            status, description = Status(code, REDACTED if code is StatusCode.ERROR else None), None
+        describe(status, description)
+
+    vars(span)["set_status"] = set_status
 
 
 def _hides_its_message(event: Event) -> bool:
@@ -94,6 +108,7 @@ class RedactingSpanProcessor(SpanProcessor):
     @override
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
         _record_without_quoted_data(span)
+        _describe_without_quoted_data(span)
         self._delegate.on_start(span, parent_context)
 
     @override

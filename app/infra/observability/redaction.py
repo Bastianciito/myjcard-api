@@ -20,6 +20,7 @@ AUTH_SCHEME = re.compile(r"(?<![\w-])((?i:bearer)|Basic|Digest)\s++[^\s\"',;\\]+
 WHITESPACE = re.compile(r"\s")
 LINE_BREAK = re.compile(r"[\r\n]")
 POSTGRES_DETAIL = re.compile(r"DETAIL:\s*+(?!\[REDACTED\])")
+ERROR_LOCATION = "loc"
 JSON_SCALARS = (bool, int, float, type(None))
 
 
@@ -108,12 +109,18 @@ def _is_sensitive_pair(value: Any) -> bool:
     return len(value) == 2 and isinstance(value[0], str | bytes) and is_sensitive(_text(value[0]))
 
 
+def _redact_item(name: object, value: Any) -> Any:
+    if name == ERROR_LOCATION and isinstance(value, list | tuple):
+        return [redact(part) for part in value]
+    return redact(value)
+
+
 def redact(value: Any) -> Any:
     if isinstance(value, JSON_SCALARS):
         return value
     if isinstance(value, Mapping):
         return {
-            scrub(_text(key)): redact(item)
+            scrub(_text(key)): _redact_item(key, item)
             for key, item in value.items()
             if not is_sensitive(_text(key))
         }

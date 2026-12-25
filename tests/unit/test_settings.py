@@ -5,9 +5,11 @@ from app.config import (
     MigrationSettings,
     Settings,
     SettingsError,
+    load_job_settings,
     load_migration_settings,
     load_settings,
 )
+from app.main import create_app
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -108,6 +110,40 @@ def test_ac3_public_origin_must_be_a_bare_https_origin(
     assert "S3cretPw" not in str(raised.value)
 
 
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://Cards.example",
+        "HTTPS://cards.example",
+        "https://cards.example:443",
+        "https://cards.example:",
+        "https://cards.example:03000",
+        "https://cards.example:port",
+        "https://ñandú.example",
+        "https://cards.example ",
+    ],
+)
+def test_ac_wp008_an_origin_that_no_browser_sends_is_refused_at_start(
+    local_environment: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    monkeypatch.setenv("MYJCARD_PUBLIC_ORIGIN", origin)
+
+    with pytest.raises(SettingsError, match="as browsers send it: lower case, without port 443"):
+        load_settings(secrets_dir=local_environment / "absent")
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["https://cards.example", "https://cards.example:8443", "https://[::1]:3000"],
+)
+def test_ac_wp008_an_origin_as_browsers_send_it_is_accepted(
+    local_environment: Path, monkeypatch: pytest.MonkeyPatch, origin: str
+) -> None:
+    monkeypatch.setenv("MYJCARD_PUBLIC_ORIGIN", origin)
+
+    assert load_settings(secrets_dir=local_environment / "absent").public_origin == origin
+
+
 def test_ac3_database_url_must_use_asyncpg(
     local_environment: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -205,3 +241,54 @@ def test_ac3_migration_settings_fail_without_the_migrations_url(
         load_migration_settings(secrets_dir=isolated_environment / "absent")
 
     assert "MYJCARD_MIGRATIONS_DATABASE_URL (missing)" in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [None, "", "*", "caddy", "10.0.0.0/8", "10.0.0.2,10.0.0.3", " 10.0.0.2", "0.0.0.0"],  # noqa: S104
+)
+def test_ac_wp008_the_http_app_needs_one_proxy_address_in_production(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    production = settings.model_copy(update={"env": "prod", "media_delivery": "x-accel"})
+    if value is not None:
+        monkeypatch.setenv("FORWARDED_ALLOW_IPS", value)
+
+    with pytest.raises(SettingsError, match="FORWARDED_ALLOW_IPS"):
+        create_app(production)
+
+    assert create_app(settings).state.settings.env == "local"
+
+
+@pytest.mark.parametrize("value", ["172.20.0.2", "fd00::2"])
+def test_ac_wp008_the_http_app_starts_with_one_proxy_address(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv("FORWARDED_ALLOW_IPS", value)
+
+    app = create_app(settings.model_copy(update={"env": "prod"}))
+
+    assert app.state.settings.env == "prod"
+
+
+def test_ac_wp008_jobs_and_migrations_do_not_need_the_proxy_address(
+    local_environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MYJCARD_ENV", "prod")
+    monkeypatch.setenv("MYJCARD_MIGRATIONS_DATABASE_URL", "postgresql+asyncpg://o:p@h/db")
+    for name in ("MYJCARD_PUBLIC_ORIGIN", "MYJCARD_MEDIA_ROOT", "MYJCARD_MEDIA_DELIVERY"):
+        monkeypatch.delenv(name)
+
+    assert load_job_settings(secrets_dir=local_environment / "absent").env == "prod"
+    assert load_migration_settings(secrets_dir=local_environment / "absent").env == "prod"
+
+
+def test_ac_wp008_job_settings_name_a_bad_variable_without_its_value(
+    local_environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("MYJCARD_DATABASE_URL", "mysql://u:JobLeak1@h/db")
+
+    with pytest.raises(SettingsError, match="MYJCARD_DATABASE_URL") as raised:
+        load_job_settings(secrets_dir=local_environment / "absent")
+
+    assert "JobLeak1" not in str(raised.value)
