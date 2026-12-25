@@ -15,6 +15,7 @@ PROBLEM_MEDIA_TYPE = "application/problem+json"
 MAX_LOGGED_ERRORS = 20
 MAX_LOGGED_LOCATION_PARTS = 8
 MAX_LOGGED_PART_CHARS = 64
+LONG_PART = "[TRUNCATED]"
 SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
     400: "bad_request",
@@ -143,7 +144,7 @@ def _field_error(detail: Mapping[str, Any]) -> FieldError:
 
 def _logged_location(location: Sequence[str | int]) -> list[str | int]:
     return [
-        part[:MAX_LOGGED_PART_CHARS] if isinstance(part, str) else part
+        LONG_PART if isinstance(part, str) and len(part) > MAX_LOGGED_PART_CHARS else part
         for part in location[:MAX_LOGGED_LOCATION_PARTS]
     ]
 

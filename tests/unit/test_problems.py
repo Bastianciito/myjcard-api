@@ -5,6 +5,7 @@ import httpx
 import pytest
 from app.api.problems import ProblemError
 from fastapi import APIRouter, Body, FastAPI, HTTPException
+from fastapi.exceptions import RequestValidationError
 
 from tests.conftest import log_lines
 
@@ -177,6 +178,28 @@ async def test_ac_wp008_an_invalid_response_is_logged_by_type_and_loc_only(
     [line] = [line for line in log_lines(log_stream) if line["event"] == "http.unhandled_exception"]
     assert line["extra"]["exception"].endswith("[REDACTED] 1 errors: int_parsing at response")
     assert "card content" not in log_stream.getvalue()
+
+
+async def test_ac_wp008_a_rejected_request_is_logged_within_its_limits(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    leaky_name = f"postgres://user:{'NameLeak' * 10}@host"
+    location: list[str | int] = [*(f"part{number}" for number in range(7)), "x" * 64, "part8"]
+    details = [{"type": "missing", "loc": location, "msg": "Missing"} for _ in range(21)]
+    details[0] = {"type": "missing", "loc": [leaky_name, 3], "msg": "Missing"}
+
+    @app.get("/rejected")
+    async def rejected() -> None:
+        raise RequestValidationError(details)
+
+    await client.get("/rejected")
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.validation_failed"]
+    first, *others = line["extra"]["errors"]
+    assert line["extra"]["count"] == 21
+    assert first["loc"] == ["[TRUNCATED]", 3]
+    assert [error["loc"] for error in others] == [location[:8]] * 19
+    assert "NameLeak" not in log_stream.getvalue()
 
 
 async def test_ac_wp008_long_names_from_the_client_do_not_fill_the_log(
