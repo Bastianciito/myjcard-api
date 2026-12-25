@@ -1,5 +1,6 @@
 from collections.abc import Iterator
 
+import asyncpg
 import pytest
 from app.infra.observability.span_redaction import RedactingSpanProcessor
 from opentelemetry.context import Context
@@ -111,3 +112,57 @@ def test_ac8_processor_forwards_the_lifecycle_and_clean_spans_untouched() -> Non
     assert delegate.calls[0] == "on_start:clean:None"
     assert delegate.calls[1].startswith("force_flush:")
     assert delegate.calls[2] == "shutdown"
+
+
+def test_ac_wp008_an_error_caused_by_the_database_keeps_only_its_class(
+    tracer: Tracer, exporter: InMemorySpanExporter
+) -> None:
+    def fail() -> None:
+        try:
+            raise asyncpg.DataError("invalid input: 'SpanRow1'")
+        except asyncpg.DataError as error:
+            raise RuntimeError(f"adapter: {error}") from error
+
+    with pytest.raises(RuntimeError), tracer.start_as_current_span("ingest.batch"):
+        fail()
+
+    [span] = exporter.get_finished_spans()
+    [event] = span.events
+    assert "SpanRow1" not in span.to_json()
+    assert (event.attributes or {})["exception.type"] == "RuntimeError"
+
+
+def test_ac_wp008_a_span_hides_an_error_whose_database_context_is_suppressed(
+    tracer: Tracer, exporter: InMemorySpanExporter
+) -> None:
+    def fail() -> None:
+        try:
+            raise asyncpg.DataError("invalid input: 'SpanRow1'")
+        except asyncpg.DataError as error:
+            raise RuntimeError(f"adapter: {error}") from None
+
+    with pytest.raises(RuntimeError), tracer.start_as_current_span("ingest.batch"):
+        fail()
+
+    [span] = exporter.get_finished_spans()
+    [event] = span.events
+    attributes = event.attributes or {}
+    assert "SpanRow1" not in span.to_json()
+    assert span.status.description == "[REDACTED]"
+    assert attributes["exception.type"] == "RuntimeError"
+    assert attributes["exception.message"] == "[REDACTED] SQLSTATE 22000"
+    assert "in fail\n" in str(attributes["exception.stacktrace"])
+
+
+@pytest.mark.parametrize("library", ["asyncpg", "sqlalchemy"])
+def test_ac_wp008_database_instrumentation_never_describes_its_failure(
+    exporter: InMemorySpanExporter, library: str
+) -> None:
+    provider = TracerProvider()
+    provider.add_span_processor(RedactingSpanProcessor(SimpleSpanProcessor(exporter)))
+    span = provider.get_tracer(f"opentelemetry.instrumentation.{library}").start_span("SELECT")
+
+    span.set_status(Status(StatusCode.ERROR, "invalid UUID 'SpanRow1'"))
+    span.end()
+
+    assert exporter.get_finished_spans()[0].status.description == "[REDACTED]"

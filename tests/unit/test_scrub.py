@@ -3,17 +3,12 @@ import secrets
 from collections.abc import Callable
 
 import pytest
-from app.infra.observability.redaction import (
-    MAX_SCRUB_CHARS,
-    TRUNCATED,
-    mask_secrets,
-    redact,
-    scrub,
-)
+from app.infra.observability.redaction import MAX_SCRUB_CHARS, mask_secrets, redact, scrub
 from app.infra.observability.sensitive_names import (
     REDACTED,
     SENSITIVE_NAME_PARTS,
     SENSITIVE_NAMES,
+    TRUNCATED,
 )
 from pydantic import BaseModel, ValidationError, field_validator
 

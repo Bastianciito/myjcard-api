@@ -1,6 +1,7 @@
 import re
 
 REDACTED = "[REDACTED]"
+TRUNCATED = "[TRUNCATED]"
 NOT_LETTER_OR_DIGIT = re.compile(r"[\W_]++")
 SENSITIVE_NAME_PARTS = (
     "authorization",

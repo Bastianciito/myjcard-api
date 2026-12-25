@@ -2,6 +2,7 @@ from collections.abc import Mapping, Sequence
 from http import HTTPStatus
 from typing import Any
 
+import structlog
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -11,6 +12,10 @@ from starlette.exceptions import HTTPException
 from app.api.context import current_request_id
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
+MAX_LOGGED_ERRORS = 20
+MAX_LOGGED_LOCATION_PARTS = 8
+MAX_LOGGED_PART_CHARS = 64
+LONG_PART = "[TRUNCATED]"
 SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
     400: "bad_request",
@@ -30,6 +35,9 @@ STATUS_CODES = {
 }
 
 
+logger = structlog.get_logger()
+
+
 class FieldError(BaseModel):
     loc: list[str | int]
     msg: str
@@ -46,6 +54,10 @@ class Problem(BaseModel):
     errors: list[FieldError] | None = None
 
 
+class ContractError(RuntimeError):
+    pass
+
+
 class ProblemAPI(FastAPI):
     def openapi(self) -> dict[str, Any]:
         schema = super().openapi()
@@ -55,7 +67,9 @@ class ProblemAPI(FastAPI):
             if "default" in field and field["default"] is None:
                 del field["default"]
         schemas = schema.setdefault("components", {}).setdefault("schemas", {})
-        schemas.update(nested, Problem=problem)
+        for name, component in {**nested, Problem.__name__: problem}.items():
+            if schemas.setdefault(name, component) != component:
+                raise ContractError(f"another model is named {name}: rename it")
         return schema
 
 
@@ -128,10 +142,25 @@ def _field_error(detail: Mapping[str, Any]) -> FieldError:
     return FieldError(loc=list(detail["loc"]), msg=str(detail["msg"]), type=str(detail["type"]))
 
 
+def _logged_location(location: Sequence[str | int]) -> list[str | int]:
+    return [
+        LONG_PART if isinstance(part, str) and len(part) > MAX_LOGGED_PART_CHARS else part
+        for part in location[:MAX_LOGGED_LOCATION_PARTS]
+    ]
+
+
 async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
     if not isinstance(error, RequestValidationError):
         raise error
     errors = [_field_error(detail) for detail in error.errors()]
+    logger.info(
+        "http.validation_failed",
+        count=len(errors),
+        errors=[
+            {"type": item.type, "loc": _logged_location(item.loc)}
+            for item in errors[:MAX_LOGGED_ERRORS]
+        ],
+    )
     return problem_response(422, "validation_error", "The request is not valid.", errors)
 
 

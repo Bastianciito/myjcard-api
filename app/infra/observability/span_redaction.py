@@ -2,10 +2,21 @@ from typing import override
 
 from opentelemetry.context import Context
 from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor
+from opentelemetry.semconv.attributes.exception_attributes import (
+    EXCEPTION_MESSAGE,
+    EXCEPTION_STACKTRACE,
+)
 from opentelemetry.trace import Status
-from opentelemetry.util.types import AnyValue
+from opentelemetry.util.types import AnyValue, Attributes
 
+from app.infra.observability.exceptions import render_exception
+from app.infra.observability.quoted_data import quotes_data, summary
 from app.infra.observability.redaction import scrub
+from app.infra.observability.sensitive_names import REDACTED
+
+DATABASE_SCOPES = frozenset(
+    {"opentelemetry.instrumentation.asyncpg", "opentelemetry.instrumentation.sqlalchemy"}
+)
 
 
 def _scrubbed(value: AnyValue) -> AnyValue:
@@ -16,14 +27,44 @@ def _scrubbed(value: AnyValue) -> AnyValue:
     return value
 
 
+def _record_without_quoted_data(span: Span) -> None:
+    record = span.record_exception
+
+    def record_exception(
+        exception: BaseException,
+        attributes: Attributes = None,
+        timestamp: int | None = None,
+        escaped: bool = False,  # noqa: FBT001, FBT002
+    ) -> None:
+        if quotes_data(exception):
+            exc_info = (type(exception), exception, exception.__traceback__)
+            attributes = {
+                **(attributes or {}),
+                EXCEPTION_MESSAGE: summary(exception),
+                EXCEPTION_STACKTRACE: render_exception(exc_info),
+            }
+        record(exception, attributes, timestamp, escaped)
+
+    vars(span)["record_exception"] = record_exception
+
+
+def _hides_its_message(event: Event) -> bool:
+    return str((event.attributes or {}).get(EXCEPTION_MESSAGE)).startswith(REDACTED)
+
+
 def _redacted_event(event: Event) -> Event:
     attributes = {key: _scrubbed(value) for key, value in (event.attributes or {}).items()}
     return Event(event.name, attributes, event.timestamp)
 
 
-def _redacted_status(status: Status) -> Status:
+def _redacted_status(span: ReadableSpan) -> Status:
+    status = span.status
     if status.description is None:
         return status
+    scope = span.instrumentation_scope
+    from_the_database = scope is not None and scope.name in DATABASE_SCOPES
+    if from_the_database or any(map(_hides_its_message, span.events)):
+        return Status(status.status_code, REDACTED)
     return Status(status.status_code, scrub(status.description))
 
 
@@ -39,7 +80,7 @@ def redacted_span(span: ReadableSpan) -> ReadableSpan:
         events=[_redacted_event(event) for event in span.events],
         links=span.links,
         kind=span.kind,
-        status=_redacted_status(span.status),
+        status=_redacted_status(span),
         start_time=span.start_time,
         end_time=span.end_time,
         instrumentation_scope=span.instrumentation_scope,
@@ -52,6 +93,7 @@ class RedactingSpanProcessor(SpanProcessor):
 
     @override
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        _record_without_quoted_data(span)
         self._delegate.on_start(span, parent_context)
 
     @override

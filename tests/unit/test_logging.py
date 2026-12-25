@@ -3,12 +3,15 @@ import json
 import logging
 import re
 from typing import Any
+from uuid import UUID
 
 import pytest
 import structlog
+from app.domain.principal import Principal
 from app.infra.observability.logging import LogConfig, bind_request, configure_logging
 
 REDACTED_MARK = "[REDACTED]"
+USER_ID = UUID("0193f6c2-0000-7000-8000-000000000001")
 TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
 
 
@@ -177,11 +180,49 @@ def test_ac4_exceptions_are_rendered_and_scrubbed() -> None:
 def test_ac4_principal_is_bound_when_known() -> None:
     stream = configure()
 
-    with bind_request(request_id="req-2", principal="user:0193"):
+    with bind_request(request_id="req-2", principal=Principal(USER_ID)):
         structlog.get_logger().info("auth.checked")
 
     [line] = lines(stream)
-    assert line["principal"] == "user:0193"
+    assert line["principal"] == f"user:{USER_ID}"
+
+
+def test_ac_wp008_the_bound_principal_keeps_the_public_id_of_the_token() -> None:
+    stream = configure()
+
+    with bind_request(request_id="req-3", principal=Principal(USER_ID, "7Hq2")):
+        structlog.get_logger().info("auth.checked")
+        logging.getLogger("uvicorn.error").warning("from a library")
+
+    assert [line["principal"] for line in lines(stream)] == [f"user:{USER_ID}|pat:7Hq2"] * 2
+
+
+def test_ac_wp008_a_secret_in_any_other_field_is_still_masked() -> None:
+    stream = configure()
+
+    with bind_request(request_id="req-4", principal=Principal(USER_ID, "7Hq2")):
+        structlog.get_logger().info(
+            "auth.checked",
+            principal="pat:Caller1",
+            note="user:x|pat:Text1",
+            pat="Key1",
+            nested={"principal": "pat:Nested1", "pat": "Nested2"},
+        )
+
+    [line] = lines(stream)
+    assert line["principal"] == f"user:{USER_ID}|pat:7Hq2"
+    for secret in ("Caller1", "Text1", "Key1", "Nested1", "Nested2"):
+        assert secret not in stream.getvalue()
+
+
+def test_ac_wp008_text_given_as_principal_is_never_exempt() -> None:
+    stream = configure()
+
+    structlog.get_logger().info("auth.checked", principal="user:x|pat:Client1")
+    with structlog.contextvars.bound_contextvars(principal="user:x|pat:Client2"):
+        structlog.get_logger().info("auth.checked")
+
+    assert [line["principal"] for line in lines(stream)] == [f"user:x|pat:{REDACTED_MARK}"] * 2
 
 
 PASSWORD = "S3cretPw"

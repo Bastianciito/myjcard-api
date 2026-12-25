@@ -5,6 +5,16 @@ image="${1:?usage: scripts/image-smoke.sh IMAGE}"
 name="myjcard-api-smoke-$$"
 healthz='import sys, urllib.request; sys.exit(urllib.request.urlopen("http://127.0.0.1:8000/api/v1/healthz", timeout=2).status != 200)'
 no_installer='import importlib.util, sys; sys.exit(any(map(importlib.util.find_spec, ("pip", "ensurepip"))))'
+time_zones='
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo, available_timezones
+
+january, july = datetime(2026, 1, 1), datetime(2026, 7, 1)
+santiago = ZoneInfo("America/Santiago")
+known = available_timezones() >= {"UTC", "America/Argentina/Buenos_Aires", "Asia/Tokyo"}
+sys.exit(not known or santiago.utcoffset(january) == santiago.utcoffset(july))
+'
 installer_paths=('(' -name pip -o -name 'pip[0-9-]*' -o -name ensurepip ')')
 system_tools=(
   '(' -path /var/lib/dpkg -o -path /usr/share/doc ')' -prune -o
@@ -110,6 +120,7 @@ tool_files="$(find_as_root "${system_tools[@]}")" || fail "could not search for 
 [[ -z "$tool_files" ]] || fail "apt, dpkg or su files are present: $tool_files"
 docker exec "$name" grep -qx 'Package: ffmpeg' /var/lib/dpkg/status ||
   fail "the package database is missing for the scanners"
+docker exec "$name" python -I -c "$time_zones" || fail "the time zone data is missing or incomplete"
 docker exec "$name" ffmpeg -version >/dev/null || fail "ffmpeg is missing"
 docker exec "$name" ffprobe -version >/dev/null || fail "ffprobe is missing"
 docker exec "$name" alembic --help >/dev/null || fail "alembic is missing for the migrate container"

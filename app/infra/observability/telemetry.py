@@ -28,10 +28,13 @@ from opentelemetry.sdk.trace.sampling import (
 from opentelemetry.trace import Link, Span, SpanKind
 from opentelemetry.trace.span import TraceState
 from opentelemetry.util.types import Attributes
+from sqlalchemy import event
+from sqlalchemy.engine import ExceptionContext
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings
 from app.infra.observability.probes import is_container_probe
+from app.infra.observability.quoted_data import database_error_field
 from app.infra.observability.span_redaction import RedactingSpanProcessor
 from app.version import SERVICE_NAME, SERVICE_VERSION
 
@@ -41,6 +44,10 @@ QUERY_ATTRIBUTE = "url.query"
 METHOD_ATTRIBUTE = "http.request.method"
 PATH_ATTRIBUTE = "url.path"
 CLIENT_ATTRIBUTE = "client.address"
+DATABASE_ERROR_ATTRIBUTES = {
+    "db.response.status_code": "sqlstate",
+    "myjcard.db.constraint": "constraint_name",
+}
 SEMCONV_STABILITY_OPT_IN = "OTEL_SEMCONV_STABILITY_OPT_IN"
 STABLE_HTTP_SEMCONV = "http"
 
@@ -67,6 +74,14 @@ def sanitize_server_span(span: Span, scope: dict[str, Any]) -> None:
         span.set_attribute(TARGET_ATTRIBUTE, str(scope.get("path", "")))
     if QUERY_ATTRIBUTE in attributes:
         span.set_attribute(QUERY_ATTRIBUTE, "")
+
+
+def describe_database_error(context: ExceptionContext) -> None:
+    span = trace.get_current_span()
+    for attribute, field in DATABASE_ERROR_ATTRIBUTES.items():
+        value = database_error_field(context.original_exception, field)
+        if value is not None:
+            span.set_attribute(attribute, value)
 
 
 class ContainerProbeSampler(Sampler):
@@ -170,5 +185,6 @@ def configure_telemetry(
     SQLAlchemyInstrumentor().instrument(
         engine=engine.sync_engine, tracer_provider=tracer_provider, meter_provider=meter_provider
     )
+    event.listen(engine.sync_engine, "handle_error", describe_database_error)
     AsyncPGInstrumentor().instrument(tracer_provider=tracer_provider)
     return Telemetry(app=app, tracer_provider=tracer_provider, meter_provider=meter_provider)

@@ -24,7 +24,7 @@ CLOSED_VALUE_END = re.compile(r"$|[\s,;&)\]}:>\\]|[\"'](?:$|[\s,;&)\]}:>\\\"'])"
 NAME_SEPARATOR = re.compile(r"\s*+[:=]")
 WALK_TOKEN = re.compile(r"[\s\"'()\[\]{}]")
 BRACKET_TOKEN = re.compile(r"[\"'()\[\]{}]")
-QUOTE = {quote: re.compile(quote) for quote in QUOTES}
+QUOTE_WITH_BACKSLASHES = re.compile(r"(?<!\\)\\*+[\"']")
 LINE_BREAK = re.compile(r"[\r\n]")
 AMBIGUOUS_QUOTE = re.compile(r"\\\\[\"']")
 
@@ -63,6 +63,18 @@ def _escape_level(backslashes: int) -> int:
     return level
 
 
+def _closes(found: int, run: int, reading: Reading) -> bool:
+    if found == run:
+        return True
+    return reading is Reading.EARLIEST and _escape_level(found) == _escape_level(run)
+
+
+def _ends_the_search(found: int, run: int, reading: Reading) -> bool:
+    if found < run:
+        return True
+    return reading is Reading.EARLIEST and _escape_level(found) < _escape_level(run)
+
+
 def _is_sensitive_assignment(text: str, match: re.Match[str]) -> bool:
     quoted, first, last = match.group("quoted", "first", "last")
     if quoted is not None:
@@ -80,7 +92,7 @@ class ValueScanner:
         self._truncated = truncated
         self._walk_ends: dict[int, int] = {}
         self._line = (0, -1)
-        self._unclosed_quotes: set[tuple[str, int, Reading]] = set()
+        self._literal_ends: dict[int, int] = {}
         self._bracket_ends: dict[tuple[int, Reading], BracketClose] = {}
         self._bracket_budget = max(MIN_BRACKET_BUDGET, len(text))
 
@@ -105,23 +117,25 @@ class ValueScanner:
         segment = self._text[floor:position]
         return len(segment) - len(segment.rstrip("\\"))
 
+    @cached_property
+    def _quotes(self) -> dict[str, tuple[list[int], list[int]]]:
+        found: dict[str, tuple[list[int], list[int]]] = {quote: ([], []) for quote in QUOTES}
+        for match in QUOTE_WITH_BACKSLASHES.finditer(self._text):
+            position = match.end() - 1
+            positions, backslashes = found[self._text[position]]
+            positions.append(position)
+            backslashes.append(position - match.start())
+        return found
+
     def _quote_close(self, start: int, quote: str, run: int, reading: Reading) -> int | None:
-        key = (quote, run, reading)
-        if key in self._unclosed_quotes:
-            return None
-        level = _escape_level(run)
-        floor = start
-        while (match := QUOTE[quote].search(self._text, floor)) is not None:
-            position = match.start()
-            found = self._backslashes_before(position, floor)
-            found_level = _escape_level(found)
-            earliest = reading is Reading.EARLIEST
-            if found == run or (earliest and found_level == level):
+        positions, backslashes = self._quotes[quote]
+        for index in range(bisect_left(positions, start), len(positions)):
+            position = positions[index]
+            found = backslashes[index]
+            if _closes(found, run, reading):
                 return position + 1
-            if found < run or (earliest and found_level < level):
+            if _ends_the_search(found, run, reading):
                 return None
-            floor = position + 1
-        self._unclosed_quotes.add(key)
         return None
 
     def _bracket_close(self, start: int, reading: Reading) -> BracketClose:
@@ -213,7 +227,12 @@ class ValueScanner:
         return end if CLOSED_VALUE_END.match(self._text, end) else self._word_end(end)
 
     def _last_adjacent_literal_end(self, end: int) -> int:
-        while (match := ADJACENT_LITERAL.match(self._text, end)) is not None:
+        visited: list[int] = []
+        while end not in self._literal_ends:
+            visited.append(end)
+            match = ADJACENT_LITERAL.match(self._text, end)
+            if match is None:
+                break
             start, quote, run = match.end(), match["quote"], len(match["run"])
             close = self._quote_close(start, quote, run, Reading.EXACT)
             if close is None:
@@ -221,7 +240,14 @@ class ValueScanner:
             if close is None:
                 break
             end = close
-        return end
+        last = self._literal_ends.get(end, end)
+        self._literal_ends.update(dict.fromkeys(visited, last))
+        return last
+
+    def _triple_quoted_end(self, start: int, delimiter: str) -> int:
+        closing = 3 * delimiter
+        close = self._text.find(closing, start)
+        return self._span(start, [None if close == -1 else close + len(closing)]).end
 
     def _literal(self, start: int, quote_at: int) -> MaskedValue:
         text = self._text
@@ -231,11 +257,13 @@ class ValueScanner:
         span = self._quoted(quote_at + 1, quote, run)
         if not span.closed:
             return MaskedValue(span.end, span.resume, f"{token}{REDACTED}")
-        closing = text[quote_at - run : quote_at + 1]
+        delimiter = text[quote_at - run : quote_at + 1]
         end = self._after_closed(self._last_adjacent_literal_end(span.end))
+        if text.startswith(2 * delimiter, quote_at + 1):
+            end = max(end, self._triple_quoted_end(quote_at + 1 + 2 * len(delimiter), delimiter))
         is_a_name = NAME_SEPARATOR.match(text, span.end) is not None
         resume = start if is_a_name else span.resume
-        return MaskedValue(end, resume, f"{token}{REDACTED}{closing}")
+        return MaskedValue(end, resume, f"{token}{REDACTED}{delimiter}")
 
     def value(self, start: int, name_quote: str) -> MaskedValue:
         text = self._text
