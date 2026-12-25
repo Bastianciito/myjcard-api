@@ -55,7 +55,7 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 ## Conventions
 
 - Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules. A router gets its database session from the `Session` dependency; the service commits, and whatever is not committed is rolled back.
-- Integration tests take the app from the `database_app` fixture: everything it commits is rolled back at the end of the test.
+- Integration tests take the app from the `database_app` fixture: everything it commits is rolled back at the end of the test. All its sessions share one connection, so a test with concurrent requests needs a normal app and has to clean up.
 - Once a request is authenticated, `bind_principal` of `app/api/context.py` puts the user in every log line. It is the only way: a `principal` passed as text is treated as untrusted. Logs keep only the class, SQLSTATE and constraint of a database error, and never request headers.
 - Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`. Declare every error of an endpoint with `responses=problem_responses(404, 422)`; an endpoint with inputs always needs 422, and a test fails without it.
 - `openapi.json` is the contract that `myjcard-web` generates its types from. After changing an endpoint, a model or FastAPI, run `just openapi` and commit the file. If it conflicts in a merge, run the recipe again instead of editing it.
