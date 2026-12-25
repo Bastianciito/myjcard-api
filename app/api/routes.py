@@ -1,10 +1,11 @@
+import json
 from collections.abc import Callable, Coroutine
 from typing import Any
 
 from fastapi import Request, Response
-from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
+from starlette.requests import ClientDisconnect
 from starlette.types import Message, Receive
 
 from app.api.access import authenticate, check_origin
@@ -13,7 +14,6 @@ type Handler = Callable[[Request], Coroutine[Any, Any, Response]]
 
 MAX_BODY_BYTES = 1024 * 1024
 MAX_LOGIN_BODY_BYTES = 4 * 1024
-UNREADABLE_BODY = {"type": "json_invalid", "loc": ("body",), "msg": "JSON decode error"}
 
 
 def limited(receive: Receive, max_bytes: int) -> Receive:
@@ -30,6 +30,16 @@ def limited(receive: Receive, max_bytes: int) -> Receive:
     return receive_within_the_limit
 
 
+class JsonRequest(Request):
+    async def json(self) -> Any:
+        try:
+            return await super().json()
+        except json.JSONDecodeError:
+            raise
+        except (ValueError, RecursionError):
+            raise json.JSONDecodeError("unreadable text", "", 0) from None
+
+
 class LimitedRoute(APIRoute):
     max_body_bytes = MAX_BODY_BYTES
 
@@ -43,10 +53,10 @@ class LimitedRoute(APIRoute):
             await self.admit(request)
             receive = limited(request.receive, self.max_body_bytes)
             try:
-                return await handle(Request(request.scope, receive))
+                return await handle(JsonRequest(request.scope, receive))
             except HTTPException as error:
-                if error.status_code == 400 and error.__cause__ is not None:
-                    raise RequestValidationError([UNREADABLE_BODY]) from None
+                if isinstance(error.__cause__, ClientDisconnect):
+                    raise error.__cause__ from None
                 raise
 
         return handle_admitted

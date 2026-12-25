@@ -1,5 +1,5 @@
 import io
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from typing import Annotated
 from uuid import UUID
 
@@ -15,21 +15,24 @@ from app.api.v1.dependencies import (
     require_scope,
     require_web_session,
 )
-from app.api.v1.router import router as v1_router
 from app.domain.auth.scopes import ALL_SCOPES, Scope
 from app.domain.principal import Principal
 from app.services.auth import CurrentUser
-from fastapi import APIRouter, FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request, WebSocket
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel
+from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
+from starlette.routing import BaseRoute
+from starlette.types import Message
 
 from tests.conftest import LOCAL_ENVIRONMENT, log_lines
 
 ORIGIN = LOCAL_ENVIRONMENT["MYJCARD_PUBLIC_ORIGIN"]
 LOGIN = "/api/v1/auth/login"
-PUBLIC = {"/api/v1/healthz", "/api/v1/readyz", LOGIN}
-ANY_SCOPE = {"/api/v1/auth/me"}
+PUBLIC = {("GET", "/api/v1/healthz"), ("GET", "/api/v1/readyz"), ("POST", LOGIN)}
+ANY_SCOPE = {("GET", "/api/v1/auth/me")}
 USER = CurrentUser(UUID(int=1), "me", "UTC", 4)
 
 
@@ -52,28 +55,31 @@ def calls(dependant: Dependant) -> set[object]:
     return found
 
 
-def unprotected(router: APIRouter) -> set[str]:
+def unprotected(routes: Sequence[BaseRoute]) -> set[tuple[str, str]]:
     found = set()
-    for context in iter_route_contexts(router.routes):
+    for context in iter_route_contexts(routes):
         route = context.original_route
         if not isinstance(route, APIRoute):
+            found.add((type(route).__name__, str(context.path)))
             continue
         used = calls(route.dependant)
         authorized = require_web_session in used or any(
             isinstance(call, RequireScope) for call in used
         )
-        path = context.path_format
-        allowed = authorized or (path in ANY_SCOPE and get_access in used)
-        if path not in PUBLIC and not (isinstance(route, SecuredRoute) and allowed):
-            found.add(str(path))
+        for method in route.methods or ():
+            name = (method, str(context.path_format))
+            allowed = authorized or (name in ANY_SCOPE and get_access in used)
+            if name not in PUBLIC and not (isinstance(route, SecuredRoute) and allowed):
+                found.add(name)
     return found
 
 
-def test_ac_wp008_every_route_checks_who_calls_it_and_its_scope() -> None:
-    assert unprotected(v1_router) == set()
+def test_ac_wp008_every_route_of_the_app_checks_who_calls_it_and_its_scope(app: FastAPI) -> None:
+    assert len(list(iter_route_contexts(app.routes))) >= 5
+    assert unprotected(app.routes) == set()
 
 
-def test_ac_wp008_the_check_sees_a_route_without_protection() -> None:
+def test_ac_wp008_the_check_sees_a_route_without_protection(app: FastAPI) -> None:
     router = APIRouter()
     secured = APIRouter(route_class=SecuredRoute)
 
@@ -86,9 +92,27 @@ def test_ac_wp008_the_check_sees_a_route_without_protection() -> None:
     @secured.get("/good")
     async def good(caller: Annotated[Access, require_scope(Scope.DECKS_READ)]) -> None: ...
 
-    router.include_router(secured)
+    @router.delete("/api/v1/healthz")
+    async def delete_public() -> None: ...
 
-    assert unprotected(router) == {"/open", "/no-scope"}
+    @router.websocket("/socket")
+    async def socket(connection: WebSocket) -> None: ...
+
+    @app.get("/direct")
+    async def direct() -> None: ...
+
+    router.include_router(secured)
+    app.include_router(router)
+    app.mount("/files", Starlette())
+
+    assert unprotected(app.routes) == {
+        ("GET", "/open"),
+        ("GET", "/no-scope"),
+        ("DELETE", "/api/v1/healthz"),
+        ("APIWebSocketRoute", "/socket"),
+        ("GET", "/direct"),
+        ("Mount", "/files"),
+    }
 
 
 @pytest.mark.anyio
@@ -291,3 +315,57 @@ async def test_ac_wp008_the_credential_is_checked_before_the_body_is_read(
     assert sent == []
     [line] = [line for line in log_lines(log_stream) if line["event"] == "http.request"]
     assert line["http"]["status"] == 401
+
+
+@pytest.mark.anyio
+async def test_ac_wp008_an_error_400_of_a_handler_stays_as_it_is(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    router = APIRouter(route_class=OpenRoute)
+
+    @router.post("/text")
+    async def text(body: Text) -> None:
+        try:
+            int(body.text)
+        except ValueError as error:
+            raise HTTPException(400, "bad cursor") from error
+
+    app.include_router(router)
+
+    response = await client.post("/text", json={"text": "x"})
+
+    assert response.status_code == 400
+    assert (response.json()["code"], response.json()["detail"]) == ("bad_request", "bad cursor")
+
+
+@pytest.mark.anyio
+async def test_ac_wp008_a_client_that_leaves_halfway_is_not_a_bad_request(
+    app: FastAPI, log_stream: io.StringIO
+) -> None:
+    received: list[Message] = [
+        {"type": "http.request", "body": b'{"username"', "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        return received.pop(0)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "method": "POST",
+        "path": LOGIN,
+        "query_string": b"",
+        "headers": [(b"origin", ORIGIN.encode()), (b"content-type", b"application/json")],
+        "client": ("192.0.2.10", 51234),
+    }
+
+    await app(scope, receive, send)
+
+    lines = [line for line in log_lines(log_stream) if line["event"].startswith("http.")]
+    assert [line["event"] for line in lines] == ["http.client_left", "http.request"]
+    assert lines[-1]["http"]["status"] is None
+    assert sent == []
