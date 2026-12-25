@@ -131,7 +131,7 @@ class ValueScanner:
         positions, backslashes = self._quotes[quote]
         for index in range(bisect_left(positions, start), len(positions)):
             position = positions[index]
-            found = min(backslashes[index], position - start)
+            found = backslashes[index]
             if _closes(found, run, reading):
                 return position + 1
             if _ends_the_search(found, run, reading):
