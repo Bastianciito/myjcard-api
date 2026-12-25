@@ -9,10 +9,13 @@ from typing import Self
 from app.domain.card_html import CardAudio, ClozeField, Fragment, write_cloze_field, write_html
 from app.domain.card_limits import check_fields, check_template_source
 from app.domain.card_text import plain_text
-from app.domain.markup import SLOT_CHARACTER, Text, clean_source, parse_markup
+from app.domain.markup import ESCAPE, SLOT_CHARACTER, Text, clean_source, parse_markup
 
 FRONT_SIDE = "FrontSide"
 FIELD_NAME = re.compile(r"[^\s{}:#^/!&>=](?:[^{}:]*[^\s{}:])?")
+
+TAG_START = "{{"
+TAG_START_OR_ESCAPE = re.compile(rf"{ESCAPE}|{re.escape(TAG_START)}")
 
 
 class TemplateErrorCode(StrEnum):
@@ -97,13 +100,17 @@ def _parse(source: str) -> TemplateParts:
     check_template_source(source)
     parts: list[str | Tag] = []
     position = 0
-    while (start := source.find("{{", position)) != -1:
-        end = source.find("}}", start + 2)
+    copied = 0
+    while (match := TAG_START_OR_ESCAPE.search(source, position)) is not None:
+        start, position = match.span()
+        if match[0] != TAG_START:
+            continue
+        end = source.find("}}", position)
         if end == -1:
             raise TemplateError(TemplateErrorCode.UNCLOSED_TAG, start)
-        parts += [source[position:start], _parse_tag(source[start + 2 : end], start)]
-        position = end + 2
-    parts.append(source[position:])
+        parts += [source[copied:start], _parse_tag(source[position:end], start)]
+        copied = position = end + 2
+    parts.append(source[copied:])
     parsed = tuple(parts)
     _check_sections(parsed)
     return parsed

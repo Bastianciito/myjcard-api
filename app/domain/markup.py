@@ -4,14 +4,18 @@ from enum import Enum, auto
 
 SLOT_CHARACTER = "\0"
 UUID = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+ESCAPE = r"\\[*{}\[!:\\-]"
+ESCAPED = re.compile(ESCAPE)
 LIST_ITEM = re.compile(r"- (?=[^\S\n]*+\S)")
+FILLED = r"[^\S\n]*+[^\s{}|]"
+READING_TEXT = rf"(?:[^{{}}|\n\0\\]++|{ESCAPE}|\\)++"
 MARK = re.compile(
-    r"(?P<stars>\*++)"
+    rf"(?P<escaped>{ESCAPE})"
+    r"|(?P<stars>\*++)"
     r"|(?P<newline>\n)"
-    rf"|!\[(?P<description>[^\[\]\n\0]*+)\]\(media:(?P<image>{UUID})\)"
+    rf"|!\[(?P<description>(?:[^\[\]\n\0\\]++|{ESCAPE}|\\)*+)\]\(media:(?P<image>{UUID})\)"
     rf"|\[audio\]\(media:(?P<audio>{UUID})\)"
-    r"|\{(?=[^\S\n]*+[^\s{}|])(?P<base>[^{}|\n\0]++)"
-    r"\|(?=[^\S\n]*+[^\s{}|])(?P<reading>[^{}|\n\0]++)\}"
+    rf"|{{(?={FILLED})(?P<base>{READING_TEXT})\|(?={FILLED})(?P<reading>{READING_TEXT})}}"
     r"|\{\{c(?P<cloze>[1-9][0-9]{0,2})::"
     r"|(?P<closing>\}++)"
     r"|(?P<opening>\{)"
@@ -115,6 +119,10 @@ def clean_source(source: str) -> str:
     return UNSTORABLE.sub("\N{REPLACEMENT CHARACTER}", lines)
 
 
+def _unescape(text: str) -> str:
+    return ESCAPED.sub(lambda match: match[0][1], text)
+
+
 @dataclass(slots=True)
 class _OpenCloze:
     index: int
@@ -170,14 +178,16 @@ class _Parser:
         kind = match.lastgroup
         if kind == "newline":
             self._tokens.append(NewLine())
+        elif kind == "escaped":
+            self._add(Text(match[0][1]))
         elif kind == "stars":
             self._add(self._stars(match))
         elif kind == "image":
-            self._add(Image(match["image"].lower(), match["description"]))
+            self._add(Image(match["image"].lower(), _unescape(match["description"])))
         elif kind == "audio":
             self._add(Audio(match["audio"].lower()))
         elif kind == "reading":
-            self._add(Ruby(match["base"], match["reading"]))
+            self._add(Ruby(_unescape(match["base"]), _unescape(match["reading"])))
         elif kind == "slot":
             self._add(Slot())
         elif not self._clozes:
@@ -242,7 +252,7 @@ class _Parser:
         if opened.separator is not None:
             hint = self._source[opened.hint_start : end].strip()
             if hint:
-                opened.cloze.hint = hint.replace("\n", " ")
+                opened.cloze.hint = _unescape(hint.replace("\n", " "))
                 opened.separator.closed_at = closed_at
         self._add(ClozeClose())
         if self._opened:

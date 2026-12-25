@@ -36,7 +36,23 @@ EVERY_TAG = (
     '<img alt="{{F}}" src="{{F}}">**{{F}}** {漢|{{F}}} ![{{F}}](media:{{F}})\n- {{F}}'
 )
 MARKS = [
-    *("**", "*", "***", "\n", "- ", "\n- ", "{漢|か}", "{", "|", "}", "}}", "{{c1::", "{{c2::"),
+    *(
+        "\\",
+        "\\\\",
+        "**",
+        "*",
+        "***",
+        "\n",
+        "- ",
+        "\n- ",
+        "{漢|か}",
+        "{",
+        "|",
+        "}",
+        "}}",
+        "{{c1::",
+        "{{c2::",
+    ),
     *("::", IMAGE_MARK, AUDIO_MARK, "![", "](media:", ")", "\r", "\0", "\ud800", " ", "a", "b"),
     *("<", ">", '"', "'", "&", "&lt;", "<script>", "onerror="),
 ]
@@ -335,6 +351,111 @@ def test_ac1_cloze_without_a_number_is_empty() -> None:
     assert front("{{cloze:T}}", {"T": "{{c1::a}}"}) == ""
 
 
+@pytest.mark.parametrize("character", list("*{}[!-:\\"))
+def test_ac1_backslash_shows_a_mark_character(character: str) -> None:
+    source = f"a\\{character}b"
+
+    assert format_field(source) == f"a{character}b"
+    assert front(source, {}) == f"a{character}b"
+    assert front("{{text:A}}", {"A": source}) == f"a{character}b"
+    assert front("{{cloze:A}}", {"A": "{{c1::x}}" + source}) == ""
+    assert cloze("{{c1::" + source + "}}").back == f'<span class="cloze">a{character}b</span>'
+
+
+@pytest.mark.parametrize(
+    "source", [r"\frac", r"\a", r"\]", r"\)", r"\|", r"\=", "\\", "a\\\nb", r"\ *"]
+)
+def test_ac1_any_other_backslash_stays(source: str) -> None:
+    assert format_field(source) == source.replace("\n", "<br>")
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"2\*3\*4", "2*3*4"),
+        (r"\*a*", "*a*"),
+        (r"*a\*", "*a*"),
+        (r"*a\*b*", "<em>a*b</em>"),
+        (r"\**a*", "*<em>a</em>"),
+        (r"**\***", "<strong>*</strong>"),
+        (r"\\*a*", r"\<em>a</em>"),
+        (r"\\\*a*", r"\*a*"),
+        (r"\- a", "- a"),
+        ("x\n\\- a\n- b", "x<br>- a<ul><li>b</li></ul>"),
+        (r"\{x|y}", "{x|y}"),
+        (r"{x|y\}", "{x|y}"),
+        (r"{\{x\}|\}}", "<ruby>{x}<rt>}</rt></ruby>"),
+        (r"{x\|y}", r"<ruby>x\<rt>y</rt></ruby>"),
+        (rf"\![a](media:{IMAGE})", f"![a](media:{IMAGE})"),
+        (rf"!\[a](media:{IMAGE})", f"![a](media:{IMAGE})"),
+        (rf"![a](media\:{IMAGE})", f"![a](media:{IMAGE})"),
+        (rf"\[audio](media:{AUDIO})", f"[audio](media:{AUDIO})"),
+        (rf"![\[a\*\\ \x](media:{IMAGE})", IMAGE_TAG.replace("gato", r"[a*\ \x")),
+        (rf"![a\](media:{IMAGE})", IMAGE_TAG.replace("gato", "a\\")),
+    ],
+)
+def test_ac1_an_escaped_character_is_never_a_mark(source: str, expected: str) -> None:
+    assert format_field(source) == expected
+
+
+@pytest.mark.parametrize(
+    ("source", "hidden", "revealed"),
+    [
+        (r"{{c1::std\::vector}}", "[...]", "std::vector"),
+        (r"{{c1::std:\:vector}}", "[...]", "std::vector"),
+        (r"{{c1::std\::vector::tipo\::\*x\*}}", "[tipo::*x*]", "std::vector"),
+        (r"{{c1::a\}}}", "[...]", "a}"),
+        (r"{{c1::\{}}", "[...]", "{"),
+        (r"{{c1::a\}\}b}}", "[...]", "a}}b"),
+        (r"{{c1::\frac{a}{b}}}", "[...]", r"\frac{a}{b}"),
+        (r"{{c1::\- a}}", "[...]", "- a"),
+    ],
+)
+def test_ac1_escapes_inside_a_cloze(source: str, hidden: str, revealed: str) -> None:
+    card = cloze(source)
+
+    assert card.front == f'<span class="cloze">{hidden}</span>'
+    assert card.back == f'<span class="cloze">{revealed}</span>'
+
+
+@pytest.mark.parametrize(
+    "source", [r"\{{c1::a}}", r"{\{c1::a}}", r"{{c1\::a}}", r"{{c1:\:a}}", r"{{c1::a\}}"]
+)
+def test_ac1_an_escaped_cloze_makes_no_card(source: str) -> None:
+    template = CardTemplate.parse("{{cloze:T}}", "{{text:T}}")
+
+    assert cloze_card_numbers(template, {"T": source}) == ()
+    assert render_card(template, {"T": source}).back == source.replace("\\", "", 1)
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        (r"\{{A}}", "{{A}}"),
+        (r"{\{A}}", "{{A}}"),
+        (r"\\{{A}}", r"\x"),
+        (r"\\\{{A}}", r"\{{A}}"),
+        (r"\{{{A}}\}", "{x}"),
+        (r"\{{#A}}a", "{{#A}}a"),
+        (r"\{{c1::a}}", "{{c1::a}}"),
+        (r"\*{{A}}*", "*x*"),
+        ("\\x{{A}}\\", "\\xx\\"),
+    ],
+)
+def test_ac1_escapes_in_a_template(source: str, expected: str) -> None:
+    assert front(source, {"A": "x"}) == expected
+
+
+def test_ac1_a_backslash_inside_a_tag_is_part_of_the_name() -> None:
+    assert front(r"{{a\*b}}{{text:a\*b}}", {r"a\*b": "x"}) == "xx"
+    assert front(r"{{a\}}b", {"a\\": "x"}) == "xb"
+
+
+def test_ac1_a_backslash_never_reaches_beyond_its_field() -> None:
+    assert front("{{A}}*b*", {"A": "\\"}) == "\\<em>b</em>"
+    assert front("{{A}}{{B}}", {"A": "\\", "B": "*b*"}) == "\\<em>b</em>"
+
+
 def test_ac1_cloze_marks_outside_the_cloze_filter_show_as_text() -> None:
     assert format_field("{{c1::a::b}}") == "{{c1::a::b}}"
 
@@ -603,6 +724,7 @@ HOSTILE_PIECES = [
     *("{a|b}", "{a|", "{a", "{", "|", "}", "{a|b", "{ |"),
     *("{{c1::", "{{c1::a}}", "}}", "{{c1::a::b}}", "::", "{{c1::a::", "{{c1::{", "a}}"),
     *("![", "![a", "![a]", "![a](media:", "[audio](media:", IMAGE_MARK, AUDIO_MARK, "!["),
+    *("\\", "\\*", "*\\", "\\{", "{\\", "{\\{", "![\\[", "![\\", "\\:", "\\- ", "{{c1::\\}}"),
     *("&", '"', "<", "a", "漢", "\0", "\ud800", "\N{ZERO WIDTH SPACE}"),
 ]
 
@@ -615,6 +737,8 @@ def nested(size: int) -> list[str]:
         "{{c1::- " * (size // 10) + "a" + "}}" * (size // 10),
         "{{c1::" * depth + "}}" * depth,
         "{{c1::a::" + "{" * (size // 2) + "}" * (size // 2),
+        "{" + "\\{" * (size // 2),
+        "![" + "\\!\\[" * (size // 4),
         "*a **b " * (size // 14) + "**c*" * (size // 14),
         "{{c1::*a" * (size // 11) + "*}}" * (size // 11),
     ]
