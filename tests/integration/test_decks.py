@@ -357,7 +357,7 @@ async def one_after_the_other(
     api: Api, first: Awaitable[httpx.Response], second: Awaitable[httpx.Response]
 ) -> tuple[httpx.Response, httpx.Response]:
     async with api.site.app.state.session_factory() as holder:
-        await holder.execute(text("SELECT 1 FROM app.users FOR NO KEY UPDATE"))
+        await holder.execute(text("SELECT 1 FROM app.decks FOR UPDATE"))
         tasks = []
         async with asyncio.timeout(30):
             for number, request in enumerate((first, second), start=1):
@@ -407,3 +407,28 @@ async def test_ac_wp106_a_subdeck_made_during_a_move_gets_the_new_path(
 
     assert sorted([first.status_code, second.status_code]) == [200, 201]
     assert await shape(api) == {"b": (None, 1), "a": ("b", 2), "child": ("a", 3)}
+
+
+@pytest.mark.parametrize(
+    ("held", "waits"),
+    [
+        ("SELECT 1 FROM app.users FOR KEY SHARE", False),
+        ("SELECT 1 FROM app.users FOR NO KEY UPDATE", True),
+    ],
+    ids=["key share", "no key update"],
+)
+async def test_ac_wp106_a_change_of_decks_locks_the_user_row_for_no_key_update(
+    shared_api: Api, held: str, *, waits: bool
+) -> None:
+    api = shared_api
+    async with api.site.app.state.session_factory() as holder:
+        await holder.execute(text(held))
+        async with asyncio.timeout(30):
+            request = asyncio.ensure_future(api.post(DECKS, {"name": "a"}))
+            while not request.done() and await waiting(api) == 0:
+                pass
+        was_waiting = not request.done()
+        await holder.commit()
+
+    assert was_waiting is waits
+    assert (await request).status_code == 201
