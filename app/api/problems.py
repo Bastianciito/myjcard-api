@@ -13,6 +13,8 @@ from app.api.context import current_request_id
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 MAX_LOGGED_ERRORS = 20
+MAX_LOGGED_LOCATION_PARTS = 8
+MAX_LOGGED_PART_CHARS = 64
 SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
     400: "bad_request",
@@ -139,6 +141,13 @@ def _field_error(detail: Mapping[str, Any]) -> FieldError:
     return FieldError(loc=list(detail["loc"]), msg=str(detail["msg"]), type=str(detail["type"]))
 
 
+def _logged_location(location: Sequence[str | int]) -> list[str | int]:
+    return [
+        part[:MAX_LOGGED_PART_CHARS] if isinstance(part, str) else part
+        for part in location[:MAX_LOGGED_LOCATION_PARTS]
+    ]
+
+
 async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
     if not isinstance(error, RequestValidationError):
         raise error
@@ -146,7 +155,10 @@ async def _validation_error(_: Request, error: Exception) -> ProblemResponse:
     logger.info(
         "http.validation_failed",
         count=len(errors),
-        errors=[{"type": item.type, "loc": item.loc} for item in errors[:MAX_LOGGED_ERRORS]],
+        errors=[
+            {"type": item.type, "loc": _logged_location(item.loc)}
+            for item in errors[:MAX_LOGGED_ERRORS]
+        ],
     )
     return problem_response(422, "validation_error", "The request is not valid.", errors)
 

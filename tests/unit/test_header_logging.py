@@ -9,8 +9,9 @@ from fastapi import APIRouter, FastAPI
 
 APP = Path(__file__).resolve().parents[2] / "app"
 LOG_METHODS = {"debug", "info", "warning", "error", "exception", "critical", "log"}
-HEADER_NAMES = {"headers", "raw_headers"}
-REQUEST_NAMES = {"scope", "request"}
+HEADER_NAMES = {"headers", "raw_headers", "cookies", "scope"}
+REQUEST_NAMES = {"request"}
+SAFE_REQUEST_PARTS = {"request.method", "scope['method']"}
 REQUEST_HEADERS = {
     "Authorization": "Bearer HeaderLeak1",
     "Cookie": "__Host-session=HeaderLeak2",
@@ -20,14 +21,14 @@ REQUEST_HEADERS = {
 
 
 def names_headers(node: ast.AST) -> bool:
-    for part in ast.walk(node):
-        if isinstance(part, ast.Attribute) and part.attr in HEADER_NAMES:
-            return True
-        if isinstance(part, ast.Name) and part.id in HEADER_NAMES:
-            return True
-        if isinstance(part, ast.Constant) and part.value in HEADER_NAMES:
-            return True
-    return isinstance(node, ast.Name) and node.id in REQUEST_NAMES
+    if isinstance(node, ast.expr) and ast.unparse(node) in SAFE_REQUEST_PARTS:
+        return False
+    named = (
+        (isinstance(node, ast.Attribute) and node.attr in HEADER_NAMES)
+        or (isinstance(node, ast.Name) and node.id in HEADER_NAMES | REQUEST_NAMES)
+        or (isinstance(node, ast.Constant) and node.value in HEADER_NAMES)
+    )
+    return named or any(names_headers(child) for child in ast.iter_child_nodes(node))
 
 
 def header_log_calls(source: str) -> list[int]:
@@ -64,10 +65,23 @@ def test_ac_wp008_no_log_call_of_the_app_receives_raw_headers() -> None:
         "h=headers",
         "s=scope",
         "r=request",
+        "s=request.scope",
+        "c=request.cookies",
+        "s=str(request)",
+        "s=dict(scope)",
+        "f'{scope}'",
+        "s=f'{request.scope}'",
+        "s=describe(request.cookies)",
     ],
 )
 def test_ac_wp008_the_check_sees_a_planted_call(argument: str) -> None:
     assert header_log_calls(f"logger.info('http.seen', {argument})") == [1]
+
+
+def test_ac_wp008_the_check_allows_the_method_of_a_request() -> None:
+    source = "logger.info('http.seen', a=request.method, b=scope['method'])"
+
+    assert header_log_calls(source) == []
 
 
 @pytest.mark.anyio

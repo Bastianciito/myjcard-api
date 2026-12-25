@@ -66,7 +66,8 @@ class RequestContextMiddleware:
                 try:
                     await self.app(scope, receive, send_with_request_id)
                 except Exception:
-                    logger.exception("http.unhandled_exception", http=self._http(scope, None))
+                    http = self._http(scope, None)
+                    logger.exception("http.unhandled_exception", http=http)
                     if response["status"] is not None:
                         raise
                     await problem_response(500, "internal_error")(
@@ -75,13 +76,11 @@ class RequestContextMiddleware:
                 finally:
                     if logged:
                         duration_ms = round((perf_counter() - started_at) * 1000)
-                        logger.info(
-                            "http.request",
-                            http={
-                                **self._http(scope, response["status"]),
-                                "duration_ms": duration_ms,
-                            },
-                        )
+                        http = {
+                            **self._http(scope, response["status"]),
+                            "duration_ms": duration_ms,
+                        }
+                        logger.info("http.request", http=http)
         finally:
             current_request_id.reset(token)
 

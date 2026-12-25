@@ -177,3 +177,23 @@ async def test_ac_wp008_an_invalid_response_is_logged_by_type_and_loc_only(
     [line] = [line for line in log_lines(log_stream) if line["event"] == "http.unhandled_exception"]
     assert line["extra"]["exception"].endswith("[REDACTED] 1 errors: int_parsing at response")
     assert "card content" not in log_stream.getvalue()
+
+
+async def test_ac_wp008_long_names_from_the_client_do_not_fill_the_log(
+    app: FastAPI, client: httpx.AsyncClient, log_stream: io.StringIO
+) -> None:
+    @app.post("/numbers")
+    async def numbers(values: dict[str, dict[str, int]]) -> None: ...
+
+    @app.get("/invalid-numbers")
+    async def invalid_numbers() -> dict[str, int]:
+        return {f"{number}{'x' * 30_000}": cast("int", "text") for number in range(30)}
+
+    body = {f"{number}{'x' * 30_000}": {"y" * 30_000: "text"} for number in range(30)}
+    await client.post("/numbers", json=body)
+    await client.get("/invalid-numbers")
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.validation_failed"]
+    assert line["extra"]["count"] == 30
+    assert len(line["extra"]["errors"]) == 20
+    assert max(map(len, log_stream.getvalue().splitlines())) < 16_000

@@ -8,6 +8,7 @@ from app.infra.observability.sensitive_names import REDACTED
 
 DATABASE_PACKAGES = frozenset({"asyncpg", "sqlalchemy"})
 MAX_REPORTED_ERRORS = 20
+MAX_LOCATION_CHARS = 200
 CLASS_PATH = r"(?:\.[a-z_]\w*+)*+(?:\.[A-Z]\w*+)++"
 ERROR_TEXT = re.compile(
     rf"(?:\((?:builtins|asyncpg|sqlalchemy){CLASS_PATH}\)"
@@ -50,7 +51,7 @@ def database_error_field(error: BaseException, name: str) -> str | None:
 def _validation_summary(error: ValidationError | ValidationException) -> str:
     errors = error.errors()
     reported = [
-        f"{detail['type']} at {'.'.join(map(str, detail['loc']))}"
+        f"{detail['type']} at {'.'.join(map(str, detail['loc']))[:MAX_LOCATION_CHARS]}"
         for detail in errors[:MAX_REPORTED_ERRORS]
     ]
     return f"{REDACTED} {len(errors)} errors: {', '.join(reported)}"
