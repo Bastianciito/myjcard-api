@@ -30,7 +30,7 @@ myjcard-jobs = "app.jobs.cli:app"
 dev = [
     "anyio>=4.16.0",
     "httpx>=0.29.0",
-    "hypothesis==6.155.7",
+    "hypothesis==6.177.1",
     "mypy>=2.4.1",
     "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
