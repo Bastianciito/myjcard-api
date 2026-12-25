@@ -1,5 +1,5 @@
 import pytest
-from app.domain.card_text import cloze_numbers, plain_text, text_for_checksum
+from app.domain.card_text import plain_text, text_for_checksum
 from app.domain.markup import Token, clean_source, parse_markup
 
 IMAGE = "0193f6d0-7c1a-7e52-9b1f-3d2c4b5a6978"
@@ -30,57 +30,36 @@ def test_ac1_plain_text_has_no_marks(source: str, expected: str) -> None:
     assert plain_text(cloze_tokens(source)) == expected
 
 
-@pytest.mark.parametrize(
-    ("first", "second"),
-    [
-        ("**gato**", "gato"),
-        ("*gato*", "gato"),
-        ("- gato", "gato"),
-        ("{猫|ねこ}", "猫"),
-        ("  gato\n", "gato"),
-        ("uno\r\ndos", "uno\ndos"),
-        ("caf\N{LATIN SMALL LETTER E WITH ACUTE}", "cafe\N{COMBINING ACUTE ACCENT}"),
-        ("{{c1::a::pista}}", "{{c1::**a**}}"),
-        (f"![a](media:{IMAGE})", f"![b](media:{IMAGE.upper()})"),
-    ],
-)
-def test_checksum_text_ignores_format_marks(first: str, second: str) -> None:
-    assert text_for_checksum(first) == text_for_checksum(second)
+def test_checksum_text_is_the_field_as_typed() -> None:
+    source = f" \n**{{漢|か}}** \\* {{{{c1::a::b}}}}\r\n- [audio](media:{AUDIO.upper()})\t"
+
+    assert text_for_checksum(source) == source.strip()
+
+
+def test_checksum_text_is_nfc() -> None:
+    composed = "caf\N{LATIN SMALL LETTER E WITH ACUTE}"
+
+    assert text_for_checksum("cafe\N{COMBINING ACUTE ACCENT}") == composed
+    assert text_for_checksum(composed) == composed
 
 
 @pytest.mark.parametrize(
     ("first", "second"),
     [
         ("gato", "Gato"),
+        ("**gato**", "gato"),
+        ("2*3*4", "234"),
+        ("\N{LATIN SMALL LIGATURE FI}", "fi"),
+        ("\N{FULLWIDTH LATIN SMALL LETTER A}", "a"),
+        ("{人気|にんき}", "{人気|ひとけ}"),
+        ("{{c1::a::pista}}", "{{c1::a}}"),
+        ("{{c1::std::vector}}", "{{c1::std::string}}"),
         ("{{c1::a}} b", "a {{c1::b}}"),
         ("{{c1::a}}", "{{c2::a}}"),
         (f"[audio](media:{AUDIO})", f"[audio](media:{IMAGE})"),
         (f"![a](media:{AUDIO})", f"![a](media:{IMAGE})"),
-        (f"[audio](media:{AUDIO})", ""),
+        ("a\nb", "a b"),
     ],
 )
 def test_checksum_text_tells_different_notes_apart(first: str, second: str) -> None:
     assert text_for_checksum(first) != text_for_checksum(second)
-
-
-@pytest.mark.parametrize(
-    ("source", "numbers"),
-    [
-        ("", set()),
-        ("sin huecos", set()),
-        ("{{c1::a}}", {1}),
-        ("{{c3::a}} {{c1::b}} {{c3::c}}", {1, 3}),
-        ("{{c1::a {{c2::b}}}}", {1, 2}),
-        ("{{c999::a}}", {999}),
-        ("{{c0::a}} {{c01::a}} {{c1000::a}} {{c::a}} {{C1::a}} {{c1:a}}", set()),
-        ("{{c\N{ARABIC-INDIC DIGIT ONE}::a}}", set()),
-        ("{{c1::}} {{c2:: }} {{c3::\n}}", set()),
-        ("{{c1::sin cerrar", set()),
-        ("{{c2::a {{c1::b}}", {1}),
-        ("a}} {{c1::b}}", {1}),
-        ("{{c1::{{c2::}} a}}", {1}),
-        (f"{{{{c{'9' * 5000}::a}}}}", set()),
-    ],
-)
-def test_ac1_cloze_numbers(source: str, numbers: set[int]) -> None:
-    assert cloze_numbers(cloze_tokens(source)) == numbers

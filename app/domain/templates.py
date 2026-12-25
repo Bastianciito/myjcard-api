@@ -6,10 +6,10 @@ from html import escape
 from itertools import count
 from typing import Self
 
-from app.domain.card_html import CardAudio, Fragment, ShownCloze, write_html
+from app.domain.card_html import CardAudio, ClozeField, Fragment, write_cloze_field, write_html
 from app.domain.card_limits import check_fields, check_template_source
-from app.domain.card_text import cloze_numbers, plain_text
-from app.domain.markup import SLOT_CHARACTER, Text, Token, clean_source, parse_markup
+from app.domain.card_text import plain_text
+from app.domain.markup import SLOT_CHARACTER, Text, clean_source, parse_markup
 
 FRONT_SIDE = "FrontSide"
 FIELD_NAME = re.compile(r"[^\s{}:#^/!&>=](?:[^{}:]*[^\s{}:])?")
@@ -132,67 +132,35 @@ class RenderedCard:
     exists: bool
 
 
-class _Fields:
-    def __init__(self, values: Mapping[str, str], cloze_number: int | None) -> None:
+class NoteFields:
+    def __init__(self, values: Mapping[str, str]) -> None:
         check_fields(values)
         self._values = values
-        self._cloze_number = cloze_number
-        self._hint_numbers = count(1)
-        self._cloze_tokens: dict[str, list[Token]] = {}
-        self._fragments: dict[tuple[Operation, str, bool], Fragment] = {}
+        self._clozes: dict[str, ClozeField] = {}
+        self._fragments: dict[tuple[Operation, str], Fragment] = {}
 
-    def source(self, tag: Tag) -> str:
-        if tag.field not in self._values:
-            raise TemplateError(TemplateErrorCode.UNKNOWN_FIELD, tag.position)
-        return self._values[tag.field]
+    def __contains__(self, name: str) -> bool:
+        return name in self._values
 
-    def cloze_tokens(self, tag: Tag) -> list[Token]:
-        if tag.field not in self._cloze_tokens:
-            source = clean_source(self.source(tag))
-            self._cloze_tokens[tag.field] = parse_markup(source, clozes=True)
-        return self._cloze_tokens[tag.field]
+    def is_filled(self, name: str) -> bool:
+        return not self.fragment(Operation.HTML, name).is_empty
 
-    def is_filled(self, tag: Tag) -> bool:
-        return not self._fragment(Operation.HTML, tag, is_back=False).is_empty
-
-    def fragment(self, tag: Tag, *, is_back: bool) -> Fragment:
-        if tag.operation is Operation.HINT:
-            return self._hint(tag)
-        return self._fragment(tag.operation, tag, is_back=is_back)
-
-    def _hint(self, tag: Tag) -> Fragment:
-        content = self._fragment(Operation.HTML, tag, is_back=False)
-        if content.is_empty:
-            return Fragment()
-        number = next(self._hint_numbers)
-        return Fragment(
-            f'<details class="hint" data-hint="{number}"><summary>{escape(tag.field)}</summary>'
-            f"{content.html}</details>",
-            tuple(replace(audio, hint=number) for audio in content.audio),
-            is_empty=False,
-        )
-
-    def _fragment(self, operation: Operation, tag: Tag, *, is_back: bool) -> Fragment:
-        key = (operation, tag.field, is_back and operation is Operation.CLOZE)
+    def fragment(self, operation: Operation, name: str) -> Fragment:
+        key = (operation, name)
         if key not in self._fragments:
-            self._fragments[key] = self._render(operation, tag, is_back=is_back)
+            is_text = operation is Operation.TEXT
+            tokens = parse_markup(clean_source(self._values[name]), clozes=is_text)
+            self._fragments[key] = write_html([Text(plain_text(tokens))] if is_text else tokens)
         return self._fragments[key]
 
-    def _render(self, operation: Operation, tag: Tag, *, is_back: bool) -> Fragment:
-        if operation is Operation.TEXT:
-            return write_html([Text(plain_text(self.cloze_tokens(tag)))])
-        if operation is Operation.HTML:
-            return write_html(parse_markup(clean_source(self.source(tag))))
-        tokens = self.cloze_tokens(tag)
-        if self._cloze_number is None or self._cloze_number not in cloze_numbers(tokens):
-            return Fragment()
-        return write_html(
-            tokens,
-            shown_cloze=ShownCloze(self._cloze_number, is_revealed=is_back),
-        )
+    def cloze(self, name: str) -> ClozeField:
+        if name not in self._clozes:
+            tokens = parse_markup(clean_source(self._values[name]), clozes=True)
+            self._clozes[name] = write_cloze_field(tokens)
+        return self._clozes[name]
 
 
-def _shown_parts(parts: TemplateParts, fields: _Fields) -> Iterator[str | Tag]:
+def _shown_parts(parts: TemplateParts, fields: NoteFields) -> Iterator[str | Tag]:
     shown = [True]
     for part in parts:
         if isinstance(part, str) or part.operation is Operation.FRONT_SIDE:
@@ -200,45 +168,81 @@ def _shown_parts(parts: TemplateParts, fields: _Fields) -> Iterator[str | Tag]:
                 yield part
         elif part.operation is Operation.END:
             shown.pop()
+        elif part.field not in fields:
+            raise TemplateError(TemplateErrorCode.UNKNOWN_FIELD, part.position)
         elif part.operation in {Operation.IF_FILLED, Operation.IF_EMPTY}:
             expected = part.operation is Operation.IF_FILLED
-            shown.append(fields.is_filled(part) is expected and shown[-1])
-        else:
-            fields.source(part)
-            if shown[-1]:
-                yield part
+            shown.append(fields.is_filled(part.field) is expected and shown[-1])
+        elif shown[-1]:
+            yield part
 
 
-def _render_side(parts: TemplateParts, fields: _Fields, front: Fragment | None) -> Fragment:
-    shown = list(_shown_parts(parts, fields))
-    source = "".join(
-        clean_source(part) if isinstance(part, str) else SLOT_CHARACTER for part in shown
-    )
-    slots = (
-        front
-        if front is not None and part.operation is Operation.FRONT_SIDE
-        else fields.fragment(part, is_back=front is not None)
-        for part in shown
-        if isinstance(part, Tag)
-    )
-    return write_html(parse_markup(source), slots=slots)
+class _Side:
+    def __init__(self, parts: TemplateParts, fields: NoteFields) -> None:
+        shown = list(_shown_parts(parts, fields))
+        source = "".join(
+            clean_source(part) if isinstance(part, str) else SLOT_CHARACTER for part in shown
+        )
+        self.tokens = parse_markup(source)
+        self.tags = [part for part in shown if isinstance(part, Tag)]
 
 
-def render_card(
-    template: CardTemplate, fields: Mapping[str, str], cloze_number: int | None = None
-) -> RenderedCard:
-    values = _Fields(fields, cloze_number)
-    front = _render_side(template.front, values, None)
-    back = _render_side(template.back, values, replace(front, audio=()))
-    return RenderedCard(front.html, back.html, front.audio, back.audio, not front.is_empty)
+class _CardWriter:
+    def __init__(self, fields: NoteFields, cloze_number: int | None) -> None:
+        self._fields = fields
+        self._cloze_number = cloze_number
+        self._hint_numbers = count(1)
+
+    def write(self, side: _Side, front: Fragment | None = None) -> Fragment:
+        clozes: dict[str, Fragment] = {}
+        slots = (self._slot(tag, front, clozes) for tag in side.tags)
+        return write_html(side.tokens, slots=slots)
+
+    def _slot(self, tag: Tag, front: Fragment | None, clozes: dict[str, Fragment]) -> Fragment:
+        match tag.operation:
+            case Operation.FRONT_SIDE:
+                return front or Fragment()
+            case Operation.HINT:
+                return self._hint(tag.field)
+            case Operation.CLOZE:
+                if tag.field not in clozes:
+                    clozes[tag.field] = self._cloze(tag.field, is_revealed=front is not None)
+                return clozes[tag.field]
+            case _:
+                return self._fields.fragment(tag.operation, tag.field)
+
+    def _cloze(self, name: str, *, is_revealed: bool) -> Fragment:
+        if self._cloze_number is None:
+            return Fragment()
+        return self._fields.cloze(name).show(self._cloze_number, is_revealed=is_revealed)
+
+    def _hint(self, name: str) -> Fragment:
+        content = self._fields.fragment(Operation.HTML, name)
+        if content.is_empty:
+            return Fragment()
+        number = next(self._hint_numbers)
+        return Fragment(
+            f'<details class="hint" data-hint="{number}"><summary>{escape(name)}</summary>'
+            f"{content.html}</details>",
+            tuple(replace(audio, hint=number) for audio in content.audio),
+            is_empty=False,
+        )
 
 
-def cloze_card_numbers(template: CardTemplate, fields: Mapping[str, str]) -> tuple[int, ...]:
-    values = _Fields(fields, None)
-    clozes = {
-        part.field: values.cloze_tokens(part)
-        for part in template.front
-        if isinstance(part, Tag) and part.operation is Operation.CLOZE
-    }
-    numbers = {number for tokens in clozes.values() for number in cloze_numbers(tokens)}
-    return tuple(sorted(numbers))
+class NoteCards:
+    def __init__(self, template: CardTemplate, fields: NoteFields) -> None:
+        self._fields = fields
+        self._front = _Side(template.front, fields)
+        self._back = _Side(template.back, fields)
+
+    def cloze_numbers(self) -> tuple[int, ...]:
+        names = {tag.field for tag in self._front.tags if tag.operation is Operation.CLOZE}
+        return tuple(
+            sorted({number for name in names for number in self._fields.cloze(name).spans})
+        )
+
+    def render(self, cloze_number: int | None = None) -> RenderedCard:
+        writer = _CardWriter(self._fields, cloze_number)
+        front = writer.write(self._front)
+        back = writer.write(self._back, replace(front, audio=()))
+        return RenderedCard(front.html, back.html, front.audio, back.audio, not front.is_empty)

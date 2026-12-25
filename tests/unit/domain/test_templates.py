@@ -1,21 +1,22 @@
 import re
 import tracemalloc
 from collections.abc import Callable
+from functools import partial
 from time import thread_time
 
 import pytest
 from app.domain.card_html import CardAudio
 from app.domain.card_limits import MAX_FIELDS, MAX_SIDE_CHARS, MAX_SOURCE_CHARS, CardLimitError
-from app.domain.card_text import text_for_checksum
-from app.domain.markup import parse_markup
+from app.domain.card_text import plain_text
+from app.domain.markup import Token, parse_markup
 from app.domain.templates import (
     CardTemplate,
+    NoteCards,
+    NoteFields,
     RenderedCard,
     TemplateError,
     TemplateErrorCode,
-    cloze_card_numbers,
     is_valid_field_name,
-    render_card,
 )
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -52,6 +53,20 @@ TEMPLATE_PIECES = st.lists(
     ),
     max_size=20,
 ).map("".join)
+
+
+def render_card(
+    template: CardTemplate, fields: dict[str, str], cloze_number: int | None = None
+) -> RenderedCard:
+    return NoteCards(template, NoteFields(fields)).render(cloze_number)
+
+
+def cloze_card_numbers(template: CardTemplate, fields: dict[str, str]) -> tuple[int, ...]:
+    return NoteCards(template, NoteFields(fields)).cloze_numbers()
+
+
+def cloze_tokens(source: str) -> list[Token]:
+    return parse_markup(source, clozes=True)
 
 
 def front(source: str, fields: dict[str, str]) -> str:
@@ -253,7 +268,15 @@ def test_ac3_any_other_target_is_shown_as_text(mark: str, target: str) -> None:
         ("{{c1::a}} x::y {{c2::}}", 1, f"{HIDDEN} x::y {{{{c2::}}}}", None),
         ("**{{c1::a}}**", 1, f"<strong>{HIDDEN}</strong>", None),
         ("**a {{c1::b** c}}", 1, f"**a {HIDDEN}", '**a <span class="cloze">b** c</span>'),
-        ("{{c1::*a::b* c}}", 1, '<span class="cloze">[b* c]</span>', None),
+        (
+            "{{c1::*a::b* c}}",
+            1,
+            '<span class="cloze">[b* c]</span>',
+            '<span class="cloze">*a</span>',
+        ),
+        ("{{c1::\n- a}}", 1, HIDDEN, '<span class="cloze"><br><ul><li>a</li></ul></span>'),
+        (f"{{{{c1::a{{{{c1::{AUDIO_MARK}}}}}}}}} b", 1, f"{HIDDEN} b", None),
+        (f"{{{{c1::{AUDIO_MARK}}}}}{{{{c1::{AUDIO_MARK}}}}}", 1, HIDDEN * 2, None),
         (
             "- {{c1::a\n- b}}\n- c",
             1,
@@ -274,6 +297,31 @@ def test_ac1_cloze(source: str, number: int, hidden: str, revealed: str | None) 
 
     assert card.front == hidden
     assert revealed is None or card.back == revealed
+
+
+@pytest.mark.parametrize(
+    ("source", "numbers"),
+    [
+        ("", set()),
+        ("sin huecos", set()),
+        ("{{c1::a}}", {1}),
+        ("{{c3::a}} {{c1::b}} {{c3::c}}", {1, 3}),
+        ("{{c1::a {{c2::b}}}}", {1, 2}),
+        ("{{c999::a}}", {999}),
+        ("{{c0::a}} {{c01::a}} {{c1000::a}} {{c::a}} {{C1::a}} {{c1:a}}", set()),
+        ("{{c\N{ARABIC-INDIC DIGIT ONE}::a}}", set()),
+        ("{{c1::}} {{c2:: }} {{c3::\n}}", set()),
+        ("{{c1::sin cerrar", set()),
+        ("{{c2::a {{c1::b}}", {1}),
+        ("a}} {{c1::b}}", {1}),
+        ("{{c1::{{c2::}} a}}", {1}),
+        (f"{{{{c{'9' * 5000}::a}}}}", set()),
+    ],
+)
+def test_ac1_cloze_numbers(source: str, numbers: set[int]) -> None:
+    template = CardTemplate.parse("{{cloze:T}}", "")
+
+    assert cloze_card_numbers(template, {"T": source}) == tuple(sorted(numbers))
 
 
 @given(FIELD_VALUES)
@@ -586,10 +634,10 @@ def test_ac5_output_grows_in_proportion_to_the_input(value: str) -> None:
         assert unsafe_markup(side) == []
 
 
-def used_time(function: Callable[[str], object], value: str) -> float:
+def used_time(function: Callable[[], object]) -> float:
     def once() -> float:
         started = thread_time()
-        function(value)
+        function()
         return thread_time() - started
 
     return min(once() for _ in range(2))
@@ -597,15 +645,15 @@ def used_time(function: Callable[[str], object], value: str) -> float:
 
 @pytest.mark.parametrize(
     "function",
-    [lambda value: parse_markup(value, clozes=True), text_for_checksum],
-    ids=["parse", "checksum"],
+    [cloze_tokens, lambda value: plain_text(cloze_tokens(value))],
+    ids=["parse", "text"],
 )
 def test_ac5_time_grows_in_proportion_to_the_input(function: Callable[[str], object]) -> None:
     pairs = zip(hostile_inputs(5_000), hostile_inputs(40_000), strict=True)
     slow = [
         long[:20]
         for short, long in pairs
-        if used_time(function, long) > 24 * used_time(function, short) + 0.02
+        if used_time(partial(function, long)) > 24 * used_time(partial(function, short)) + 0.02
     ]
 
     assert slow == []
@@ -636,6 +684,34 @@ def test_ac5_repeated_fields_are_refused_without_building_the_output(
 
     assert error.value.code == "card_too_large"
     assert peak < 20_000_000
+
+
+@pytest.mark.parametrize("filler", ["a*", "\n", "漢字 "])
+def test_ac5_the_cards_of_a_note_share_its_parsed_fields(filler: str) -> None:
+    clozes = "".join(f"{{{{c{number}::a}}}}" for number in range(1, 101))
+    value = clozes + filler * ((MAX_SOURCE_CHARS - len(clozes)) // len(filler))
+    fields = {f"F{number}": value for number in range(MAX_FIELDS)}
+    conditions = "".join(f"{{{{#{name}}}}}{{{{/{name}}}}}" for name in fields)
+    template = CardTemplate.parse(conditions + "{{cloze:F0}}{{F1}}", "{{cloze:F0}}{{text:F2}}")
+
+    def first_card() -> None:
+        NoteCards(template, NoteFields(fields)).render(1)
+
+    def every_card() -> None:
+        cards = NoteCards(template, NoteFields(fields))
+        assert len([cards.render(number) for number in cards.cloze_numbers()]) == 100
+
+    assert used_time(every_card) < 3 * used_time(first_card)
+
+
+def test_ac2_cards_of_one_note_do_not_affect_each_other() -> None:
+    fields = {"T": "{{c1::a}} {{c2::b}}", "E": AUDIO_MARK}
+    template = CardTemplate.parse("{{cloze:T}}{{hint:E}}", "{{cloze:T}}{{hint:E}}")
+    cards = NoteCards(template, NoteFields(fields))
+
+    assert [cards.render(number) for number in (1, 2, 1)] == [
+        render_card(template, fields, number) for number in (1, 2, 1)
+    ]
 
 
 def test_ac5_repeated_front_side_is_refused() -> None:
