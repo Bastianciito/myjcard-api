@@ -8,6 +8,7 @@ import structlog
 from app.infra.observability.exceptions import exception_message
 from app.infra.observability.logging import LogConfig, configure_logging
 from app.infra.observability.redaction import scrub
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import DBAPIError, PendingRollbackError
 
 ROW = 'Failing row contains (DetailRow1, line one\n[SQL: x]\nDetailRow2 "quoted", -1).'
@@ -128,7 +129,55 @@ def test_ac_wp008_no_link_of_a_database_error_keeps_its_text(stream: io.StringIO
     text = json.loads(stream.getvalue().splitlines()[0])["extra"]["exception"]
     assert "ValueError: [REDACTED]" in text
     assert "DataError: [REDACTED]" in text
-    assert text.endswith("RuntimeError: [REDACTED]")
+    assert text.endswith("\n\nRuntimeError: [REDACTED] SQLSTATE 22000")
+
+
+def test_ac_wp008_an_error_raised_while_handling_a_database_error_is_hidden(
+    stream: io.StringIO,
+) -> None:
+    error = RuntimeError(DRIVER_TEXTS[0])
+    error.__context__ = wrong_argument()
+    error.__suppress_context__ = True
+    error.add_note(DRIVER_TEXTS[1])
+
+    structlog.get_logger().error("db.failed", exc_info=error, error=error)
+
+    assert "DriverText" not in stream.getvalue()
+    assert exception_message(error) == "RuntimeError: [REDACTED] SQLSTATE 22000"
+
+
+def raise_from_a_line_with_data() -> None:
+    raise asyncpg.DataError("SourceLeak1")
+
+
+def test_ac_wp008_the_traceback_of_a_database_error_shows_no_source_line(
+    stream: io.StringIO,
+) -> None:
+    try:
+        raise_from_a_line_with_data()
+    except asyncpg.DataError:
+        structlog.get_logger().exception("db.failed")
+
+    text = json.loads(stream.getvalue())["extra"]["exception"]
+    assert "SourceLeak1" not in text
+    assert text.startswith("Traceback (most recent call last):\n")
+    assert "in raise_from_a_line_with_data\n" in text
+
+
+def test_ac_wp008_a_validation_error_is_logged_within_its_limits() -> None:
+    names = tuple(f"part{number}" for number in range(7))
+    location = (*names, "x" * 64, "part8")
+    errors: list[dict[str, object]] = [
+        {"type": f"kind{number}", "loc": location} for number in range(21)
+    ]
+    errors[0] = {"type": "kind0", "loc": ("x" * 65, 3)}
+
+    message = exception_message(RequestValidationError(errors))
+
+    shown = f"{'.'.join(names)}.{'x' * 64}"
+    listed = ", ".join(f"kind{number} at {shown}" for number in range(1, 20))
+    expected = f"[REDACTED] 21 errors: kind0 at [TRUNCATED].3, {listed}"
+    assert message == f"RequestValidationError: {expected}"
 
 
 @pytest.mark.parametrize(

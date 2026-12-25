@@ -4,14 +4,8 @@ import random
 from collections.abc import Callable
 
 import pytest
-from app.infra.observability.redaction import (
-    MAX_SCRUB_CHARS,
-    TRUNCATED,
-    mask_secrets,
-    redact,
-    scrub,
-)
-from app.infra.observability.sensitive_names import REDACTED
+from app.infra.observability.redaction import MAX_SCRUB_CHARS, mask_secrets, redact, scrub
+from app.infra.observability.sensitive_names import REDACTED, TRUNCATED
 
 from tests.support.scrub_inputs import with_space_before_the_cap
 from tests.support.timing import assert_within_cpu_budget

@@ -1,10 +1,11 @@
 import io
+from collections.abc import Callable
 
 import pytest
 from app import main
 from app.config import Settings
 from app.infra.observability.telemetry import Telemetry, configure_telemetry
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -34,6 +35,26 @@ def owner_settings(settings: Settings, database_server: DatabaseServer) -> Setti
     return settings.model_copy(update={"database_url": url, "otel_sdk_disabled": False})
 
 
+@pytest.fixture
+def traced_app(
+    owner_settings: Settings, log_stream: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> tuple[FastAPI, InMemorySpanExporter]:
+    exporter = InMemorySpanExporter()
+
+    def in_memory(app: FastAPI, engine: AsyncEngine, settings: Settings) -> Telemetry | None:
+        return configure_telemetry(
+            app,
+            engine,
+            settings,
+            span_processor=SimpleSpanProcessor(exporter),
+            metric_reader=InMemoryMetricReader(),
+        )
+
+    monkeypatch.delenv("OTEL_SDK_DISABLED")
+    monkeypatch.setattr(main, "configure_telemetry", in_memory)
+    return main.create_app(owner_settings), exporter
+
+
 async def violate(engine: AsyncEngine, kind: str) -> None:
     async with engine.connect() as connection:
         if kind == "argument":
@@ -56,25 +77,11 @@ async def violate(engine: AsyncEngine, kind: str) -> None:
 async def test_ac_wp008_a_database_error_leaves_only_class_sqlstate_and_constraint(
     kind: str,
     expected: tuple[str, str, str | None],
-    owner_settings: Settings,
+    traced_app: tuple[FastAPI, InMemorySpanExporter],
     log_stream: io.StringIO,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     error_class, sqlstate, constraint = expected
-    exporter = InMemorySpanExporter()
-
-    def in_memory(app: FastAPI, engine: AsyncEngine, settings: Settings) -> Telemetry | None:
-        return configure_telemetry(
-            app,
-            engine,
-            settings,
-            span_processor=SimpleSpanProcessor(exporter),
-            metric_reader=InMemoryMetricReader(),
-        )
-
-    monkeypatch.delenv("OTEL_SDK_DISABLED")
-    monkeypatch.setattr(main, "configure_telemetry", in_memory)
-    app = main.create_app(owner_settings)
+    app, exporter = traced_app
     raised: list[DBAPIError] = []
 
     @app.get("/violate")
@@ -116,3 +123,107 @@ async def test_ac_wp008_a_database_error_leaves_only_class_sqlstate_and_constrai
     failed = [span for span in spans if span.status.status_code is StatusCode.ERROR]
     assert len(failed) >= 3
     assert {span.status.description for span in failed} <= {"[REDACTED]", None}
+
+
+def quoted(error: DBAPIError) -> None:
+    raise RuntimeError(f"adapter: {error!r}") from error
+
+
+def quoted_driver(error: DBAPIError) -> None:
+    raise RuntimeError(f"adapter: {error.orig!r}") from error
+
+
+def noted(error: DBAPIError) -> None:
+    outer = RuntimeError("adapter")
+    outer.add_note(str(error.orig))
+    raise outer from error
+
+
+def noted_inside(error: DBAPIError) -> None:
+    error.add_note(CARD_TEXT)
+    raise RuntimeError("adapter") from error
+
+
+def suppressed(error: DBAPIError) -> None:
+    raise RuntimeError(f"adapter: {error.orig}") from None
+
+
+def suppressed_with_the_value(_: DBAPIError) -> None:
+    raise RuntimeError(CARD_TEXT) from None
+
+
+def grouped(error: DBAPIError) -> None:
+    raise ExceptionGroup(f"tasks: {error.orig!r}", [ValueError(CARD_TEXT), error]) from None
+
+
+def nested(error: DBAPIError) -> None:
+    try:
+        suppressed(error)
+    except RuntimeError as middle:
+        try:
+            raise LookupError(f"service: {middle!r}") from None
+        except LookupError as outer:
+            raise RuntimeError(f"route: {outer!r}") from outer
+
+
+@pytest.mark.parametrize("place", ["route", "dependency"])
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        quoted,
+        quoted_driver,
+        noted,
+        noted_inside,
+        suppressed,
+        suppressed_with_the_value,
+        grouped,
+        nested,
+    ],
+)
+async def test_ac_wp008_an_error_around_a_database_error_never_shows_its_text(
+    wrap: Callable[[DBAPIError], None],
+    place: str,
+    traced_app: tuple[FastAPI, InMemorySpanExporter],
+    log_stream: io.StringIO,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app, exporter = traced_app
+
+    async def fail() -> None:
+        tracer = app.state.telemetry.tracer_provider.get_tracer("test")
+        with tracer.start_as_current_span("ingest.batch"):
+            try:
+                await violate(app.state.engine, "unique")
+            except DBAPIError as error:
+                wrap(error)
+
+    async def succeed() -> None: ...
+
+    dependencies = [Depends(fail)] if place == "dependency" else []
+    app.get("/violate", dependencies=dependencies)(succeed if dependencies else fail)
+
+    async with serve(app) as http:
+        response = await http.get("/violate")
+
+    [line] = [line for line in log_lines(log_stream) if line["event"] == "http.unhandled_exception"]
+    logged = line["extra"]["exception"]
+    spans = exporter.get_finished_spans()
+    printed = capsys.readouterr()
+    recorded = "".join(
+        [response.text, log_stream.getvalue(), printed.out, printed.err]
+        + [span.to_json() for span in spans]
+    )
+    for driver_text in ("RowLeak", "line one", "violates", "already exists", "[SQL:"):
+        assert driver_text not in recorded
+
+    summary = "[REDACTED] SQLSTATE 23505, constraint uq_card_front"
+    assert response.status_code == 500
+    assert f"sqlalchemy.exc.IntegrityError: {summary}" in logged
+    assert logged.endswith(f": {summary}")
+    assert f"in {wrap.__name__}\n" in logged
+    [domain_span] = [span for span in spans if span.name == "ingest.batch"]
+    [event] = domain_span.events
+    attributes = event.attributes or {}
+    assert domain_span.status.description == "[REDACTED]"
+    assert attributes["exception.message"] == summary
+    assert f"in {wrap.__name__}\n" in str(attributes["exception.stacktrace"])

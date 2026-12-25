@@ -5,12 +5,12 @@ from opentelemetry.sdk.trace import Event, ReadableSpan, Span, SpanProcessor
 from opentelemetry.semconv.attributes.exception_attributes import (
     EXCEPTION_MESSAGE,
     EXCEPTION_STACKTRACE,
-    EXCEPTION_TYPE,
 )
 from opentelemetry.trace import Status
-from opentelemetry.util.types import AnyValue
+from opentelemetry.util.types import AnyValue, Attributes
 
-from app.infra.observability.quoted_data import names_a_data_error
+from app.infra.observability.exceptions import render_exception
+from app.infra.observability.quoted_data import quotes_data, summary
 from app.infra.observability.redaction import scrub
 from app.infra.observability.sensitive_names import REDACTED
 
@@ -27,19 +27,34 @@ def _scrubbed(value: AnyValue) -> AnyValue:
     return value
 
 
-def _is_data_error(event: Event) -> bool:
-    attributes = event.attributes or {}
-    message = f"{attributes.get(EXCEPTION_TYPE)!s}: {attributes.get(EXCEPTION_MESSAGE)!s}"
-    stacktrace = str(attributes.get(EXCEPTION_STACKTRACE))
-    return names_a_data_error(message) or names_a_data_error(stacktrace)
+def _record_without_quoted_data(span: Span) -> None:
+    record = span.record_exception
+
+    def record_exception(
+        exception: BaseException,
+        attributes: Attributes = None,
+        timestamp: int | None = None,
+        escaped: bool = False,  # noqa: FBT001, FBT002
+    ) -> None:
+        if quotes_data(exception):
+            exc_info = (type(exception), exception, exception.__traceback__)
+            attributes = {
+                **(attributes or {}),
+                EXCEPTION_MESSAGE: summary(exception),
+                EXCEPTION_STACKTRACE: render_exception(exc_info),
+            }
+        record(exception, attributes, timestamp, escaped)
+
+    vars(span)["record_exception"] = record_exception
+
+
+def _hides_its_message(event: Event) -> bool:
+    return str((event.attributes or {}).get(EXCEPTION_MESSAGE)).startswith(REDACTED)
 
 
 def _redacted_event(event: Event) -> Event:
-    attributes = dict(event.attributes or {})
-    if _is_data_error(event):
-        attributes |= {EXCEPTION_MESSAGE: REDACTED, EXCEPTION_STACKTRACE: REDACTED}
-    scrubbed = {key: _scrubbed(value) for key, value in attributes.items()}
-    return Event(event.name, scrubbed, event.timestamp)
+    attributes = {key: _scrubbed(value) for key, value in (event.attributes or {}).items()}
+    return Event(event.name, attributes, event.timestamp)
 
 
 def _redacted_status(span: ReadableSpan) -> Status:
@@ -48,7 +63,7 @@ def _redacted_status(span: ReadableSpan) -> Status:
         return status
     scope = span.instrumentation_scope
     from_the_database = scope is not None and scope.name in DATABASE_SCOPES
-    if from_the_database or any(map(_is_data_error, span.events)):
+    if from_the_database or any(map(_hides_its_message, span.events)):
         return Status(status.status_code, REDACTED)
     return Status(status.status_code, scrub(status.description))
 
@@ -78,6 +93,7 @@ class RedactingSpanProcessor(SpanProcessor):
 
     @override
     def on_start(self, span: Span, parent_context: Context | None = None) -> None:
+        _record_without_quoted_data(span)
         self._delegate.on_start(span, parent_context)
 
     @override

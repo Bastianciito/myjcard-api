@@ -6,9 +6,8 @@ from app.infra.observability.assignments import mask_assignments
 from app.infra.observability.exceptions import exception_message
 from app.infra.observability.json_documents import is_json_document, mask_json_document
 from app.infra.observability.quoted_data import mask_quoted_data
-from app.infra.observability.sensitive_names import REDACTED, is_sensitive
+from app.infra.observability.sensitive_names import REDACTED, TRUNCATED, is_sensitive
 
-TRUNCATED = "[TRUNCATED]"
 MAX_SCRUB_CHARS = 32_768
 VALIDATION_INPUT = "input_value="
 VALIDATION_TYPE = ", input_type="

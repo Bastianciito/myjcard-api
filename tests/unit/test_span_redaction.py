@@ -132,6 +132,28 @@ def test_ac_wp008_an_error_caused_by_the_database_keeps_only_its_class(
     assert (event.attributes or {})["exception.type"] == "RuntimeError"
 
 
+def test_ac_wp008_a_span_hides_an_error_whose_database_context_is_suppressed(
+    tracer: Tracer, exporter: InMemorySpanExporter
+) -> None:
+    def fail() -> None:
+        try:
+            raise asyncpg.DataError("invalid input: 'SpanRow1'")
+        except asyncpg.DataError as error:
+            raise RuntimeError(f"adapter: {error}") from None
+
+    with pytest.raises(RuntimeError), tracer.start_as_current_span("ingest.batch"):
+        fail()
+
+    [span] = exporter.get_finished_spans()
+    [event] = span.events
+    attributes = event.attributes or {}
+    assert "SpanRow1" not in span.to_json()
+    assert span.status.description == "[REDACTED]"
+    assert attributes["exception.type"] == "RuntimeError"
+    assert attributes["exception.message"] == "[REDACTED] SQLSTATE 22000"
+    assert "in fail\n" in str(attributes["exception.stacktrace"])
+
+
 @pytest.mark.parametrize("library", ["asyncpg", "sqlalchemy"])
 def test_ac_wp008_database_instrumentation_never_describes_its_failure(
     exporter: InMemorySpanExporter, library: str
