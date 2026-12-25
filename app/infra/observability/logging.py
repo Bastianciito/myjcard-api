@@ -1,11 +1,12 @@
+import json
 import logging
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import IO
+from typing import IO, override
 
 import structlog
 from opentelemetry import trace
@@ -51,9 +52,12 @@ def _add_request(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
     return event_dict
 
 
+def _timestamp() -> str:
+    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def _add_timestamp(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
-    moment = datetime.now(UTC).isoformat(timespec="milliseconds")
-    event_dict["ts"] = moment.replace("+00:00", "Z")
+    event_dict["ts"] = _timestamp()
     return event_dict
 
 
@@ -112,8 +116,57 @@ def _shared_processors() -> list[Processor]:
     ]
 
 
+def _logged_error(record: logging.LogRecord, active: BaseException | None) -> BaseException | None:
+    exc_info = record.msg.get("exc_info") if isinstance(record.msg, dict) else record.exc_info
+    if isinstance(exc_info, tuple):
+        exc_info = exc_info[1]
+    if isinstance(exc_info, BaseException):
+        return exc_info
+    return active if exc_info else None
+
+
+class SafeFormatter(structlog.stdlib.ProcessorFormatter):
+    config: LogConfig
+
+    @override
+    def format(self, record: logging.LogRecord) -> str:
+        active = sys.exception()
+        try:
+            return super().format(record)
+        except Exception as failure:  # noqa: BLE001
+            return self._class_names(record, _logged_error(record, active), failure)
+
+    def _class_names(
+        self, record: logging.LogRecord, error: BaseException | None, failure: Exception
+    ) -> str:
+        request = _current_request.get()
+        line: dict[str, object] = {
+            "ts": _timestamp(),
+            "level": record.levelname.lower(),
+            "service": self.config.service,
+            "version": self.config.version,
+            "env": self.config.env,
+            "event": "logging.render_failed",
+        }
+        if request is not None:
+            line["request_id"] = request.request_id
+        line["extra"] = {
+            "error": None if error is None else type(error).__name__,
+            "failure": type(failure).__name__,
+        }
+        return json.dumps(line)
+
+
+class SafeStreamHandler(logging.StreamHandler[IO[str]]):
+    @override
+    def handleError(self, record: logging.LogRecord) -> None:
+        failure = type(sys.exception()).__name__
+        with suppress(Exception):
+            sys.stderr.write(f"a log line could not be written: {failure}\n")
+
+
 def _formatter(config: LogConfig) -> structlog.stdlib.ProcessorFormatter:
-    return structlog.stdlib.ProcessorFormatter(
+    formatter = SafeFormatter(
         foreign_pre_chain=[_name_foreign_event, *_shared_processors()],
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
@@ -123,10 +176,12 @@ def _formatter(config: LogConfig) -> structlog.stdlib.ProcessorFormatter:
             structlog.processors.JSONRenderer(),
         ],
     )
+    formatter.config = config
+    return formatter
 
 
 def configure_logging(config: LogConfig, stream: IO[str] | None = None) -> None:
-    handler = logging.StreamHandler(stream if stream is not None else sys.stdout)
+    handler = SafeStreamHandler(stream if stream is not None else sys.stdout)
     handler.setFormatter(_formatter(config))
     root = logging.getLogger()
     root.handlers = [handler]

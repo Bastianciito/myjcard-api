@@ -1,11 +1,13 @@
 import traceback
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from types import TracebackType
 
 from app.infra.observability.quoted_data import below, quotes_data, summary
 from app.infra.observability.sensitive_names import REDACTED
 
 DETAIL_LABEL = "DETAIL:  "
+UNPRINTABLE = "<unprintable>"
+ATTRIBUTES_WITH_DATA = ("args", "params", "body", "detail")
 
 
 def _chain(error: BaseException) -> Iterator[BaseException]:
@@ -22,18 +24,40 @@ def _chain(error: BaseException) -> Iterator[BaseException]:
             pending += current.exceptions
 
 
+def _plain(value: object) -> str:
+    try:
+        return str(value)
+    except Exception:  # noqa: BLE001
+        return UNPRINTABLE
+
+
+def _texts(value: object) -> Iterator[str]:
+    yield _plain(value)
+    if isinstance(value, Mapping):
+        value = list(value.values())
+    if isinstance(value, list | tuple | set | frozenset):
+        for item in value:
+            yield from _texts(item)
+
+
+def _quoted_texts(error: BaseException) -> Iterator[str]:
+    yield _plain(error)
+    for name in ATTRIBUTES_WITH_DATA:
+        yield from _texts(getattr(error, name, None) or "")
+
+
 def _safe_messages(error: BaseException) -> dict[int, str]:
     links = list(_chain(error))
     hidden = {
         id(item): item for link in links if quotes_data(link) for item in (link, *below(link))
     }
-    quoted = {text for item in hidden.values() for text in (str(item), *item.args) if text}
+    quoted = {text for item in hidden.values() for text in _quoted_texts(item) if text}
 
     def safe(link: BaseException) -> str:
         if id(link) in hidden:
             return summary(link)
-        message = str(link)
-        return REDACTED if any(str(text) in message for text in quoted) else message
+        message = _plain(link)
+        return REDACTED if any(text in message for text in quoted) else message
 
     return {id(link): safe(link) for link in links}
 
@@ -61,7 +85,7 @@ def _replace_messages(
         shown, link = pending.pop()
         if shown is None or link is None:
             continue
-        if messages[id(link)] != str(link):
+        if messages[id(link)] != _plain(link):
             vars(shown).update(_str=messages[id(link)], __notes__=None)
         pending += [(shown.__cause__, link.__cause__), (shown.__context__, link.__context__)]
         if isinstance(link, BaseExceptionGroup):
