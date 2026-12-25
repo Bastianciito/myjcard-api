@@ -146,6 +146,26 @@ def test_ac_wp008_an_error_raised_while_handling_a_database_error_is_hidden(
     assert exception_message(error) == "RuntimeError: [REDACTED] SQLSTATE 22000"
 
 
+def test_ac_wp008_a_library_message_about_a_database_error_is_replaced(
+    stream: io.StringIO,
+) -> None:
+    error = RuntimeError(DRIVER_TEXTS[0])
+    error.__context__ = wrong_argument()
+    logger = logging.getLogger("asyncio")
+    exc_info = (type(error), error, None)
+    never_retrieved = f"exception was never retrieved: {error!r}"
+
+    logger.error("failed: %s", error)
+    logger.error("failed: %(error)r", {"error": error})
+    logger.error(error)
+    logger.error(never_retrieved, exc_info=exc_info)
+    logger.error("closed: %s", "peer", exc_info=(None, None, None))
+
+    messages = [json.loads(line)["extra"]["message"] for line in stream.getvalue().splitlines()]
+    assert "DriverText" not in stream.getvalue()
+    assert messages == ["RuntimeError: [REDACTED] SQLSTATE 22000"] * 4 + ["closed: peer"]
+
+
 def raise_from_a_line_with_data() -> None:
     raise asyncpg.DataError("SourceLeak1")
 

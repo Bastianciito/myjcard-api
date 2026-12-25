@@ -2,7 +2,7 @@ import json
 import logging
 import sys
 import traceback
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -15,8 +15,8 @@ from opentelemetry import trace
 from structlog.typing import EventDict, Processor, WrappedLogger
 
 from app.domain.principal import Principal
-from app.infra.observability.exceptions import render_exception
-from app.infra.observability.quoted_data import MAX_REPORTED_ERRORS, chain
+from app.infra.observability.exceptions import exception_message, render_exception
+from app.infra.observability.quoted_data import MAX_REPORTED_ERRORS, chain, quotes_data
 from app.infra.observability.redaction import redact
 
 TOP_LEVEL_KEYS = ("trace_id", "span_id", "request_id", "principal", "http")
@@ -79,11 +79,23 @@ def _add_trace_context(_: WrappedLogger, __: str, event_dict: EventDict) -> Even
     return event_dict
 
 
+def _foreign_message(
+    record: logging.LogRecord, arguments: Iterable[object] | None, message: str
+) -> str:
+    values = arguments.values() if isinstance(arguments, Mapping) else arguments
+    candidates = [record.msg, *(record.exc_info or ()), *(values or ())]
+    errors = {id(item): item for item in candidates if isinstance(item, BaseException)}
+    hidden = [exception_message(error) for error in errors.values() if quotes_data(error)]
+    return ", ".join(hidden) or message
+
+
 def _name_foreign_event(_: WrappedLogger, __: str, event_dict: EventDict) -> EventDict:
     record = event_dict.get("_record")
     if isinstance(record, logging.LogRecord):
         event_dict["logger"] = record.name
-        event_dict["message"] = event_dict["event"]
+        event_dict["message"] = _foreign_message(
+            record, event_dict.pop("positional_args"), event_dict["event"]
+        )
         event_dict["event"] = f"{record.name}.log"
     return event_dict
 
@@ -186,6 +198,7 @@ class SafeStreamHandler(logging.StreamHandler[IO[str]]):
 
 def _formatter(config: LogConfig) -> structlog.stdlib.ProcessorFormatter:
     formatter = SafeFormatter(
+        pass_foreign_args=True,
         foreign_pre_chain=[_name_foreign_event, *_shared_processors()],
         processors=[
             structlog.stdlib.ProcessorFormatter.remove_processors_meta,
