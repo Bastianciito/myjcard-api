@@ -1,3 +1,4 @@
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Literal, Self
 from urllib.parse import urlsplit
@@ -10,6 +11,7 @@ MediaDelivery = Literal["x-accel", "direct"]
 LogLevel = Literal["debug", "info", "warning", "error"]
 
 ENV_PREFIX = "MYJCARD_"
+TRUSTED_PROXY = "FORWARDED_ALLOW_IPS"
 SECRETS_DIR = Path("/run/secrets")
 ENV_FILE = Path(".env")
 ASYNCPG_SCHEME = "postgresql+asyncpg://"
@@ -62,6 +64,24 @@ class Settings(BaseSettings):
         return self
 
 
+class JobSettings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_prefix=ENV_PREFIX,
+        env_file=ENV_FILE,
+        extra="ignore",
+        frozen=True,
+    )
+
+    env: Environment
+    database_url: SecretStr
+    log_level: LogLevel = "info"
+
+    @field_validator("database_url")
+    @classmethod
+    def _database_url_uses_asyncpg(cls, value: SecretStr) -> SecretStr:
+        return _require_asyncpg_url(value)
+
+
 class MigrationSettings(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix=ENV_PREFIX,
@@ -99,6 +119,17 @@ def _describe(error: ValidationError) -> str:
     return "invalid settings: " + "; ".join(problems)
 
 
+def check_trusted_proxy(env: Environment, value: str | None) -> None:
+    if env != "prod":
+        return
+    try:
+        is_one_address = not ip_address(value or "").is_unspecified
+    except ValueError:
+        is_one_address = False
+    if not is_one_address:
+        raise SettingsError(f"invalid settings: {TRUSTED_PROXY} (must be exactly one IP address)")
+
+
 def _existing(secrets_dir: Path) -> Path | None:
     return secrets_dir if secrets_dir.is_dir() else None
 
@@ -106,6 +137,13 @@ def _existing(secrets_dir: Path) -> Path | None:
 def load_settings(secrets_dir: Path = SECRETS_DIR) -> Settings:
     try:
         return Settings(_secrets_dir=_existing(secrets_dir))
+    except ValidationError as error:
+        raise SettingsError(_describe(error)) from None
+
+
+def load_job_settings(secrets_dir: Path = SECRETS_DIR) -> JobSettings:
+    try:
+        return JobSettings(_secrets_dir=_existing(secrets_dir))
     except ValidationError as error:
         raise SettingsError(_describe(error)) from None
 

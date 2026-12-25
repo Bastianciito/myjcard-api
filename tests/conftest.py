@@ -34,7 +34,7 @@ def hooks_of_pytest(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def isolated_environment(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     for name in list(os.environ):
-        if name.startswith(("MYJCARD_", "OTEL_")):
+        if name.startswith(("MYJCARD_", "OTEL_", "FORWARDED_")):
             monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)
     return tmp_path

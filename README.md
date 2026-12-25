@@ -2,7 +2,7 @@
 
 HTTP API of myjcard, a personal spaced-repetition web app: notes, cards, FSRS and SM-2 scheduling, image and audio media, and an authenticated REST API. Python 3.13 and FastAPI.
 
-Status: skeleton. It serves `/api/v1/healthz` and `/api/v1/readyz`, logs JSON lines, answers every error as `application/problem+json`, and ships Alembic with an empty baseline revision.
+Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz` and the login (`/api/v1/auth/login`, `logout` and `me`), logs JSON lines and answers every error as `application/problem+json`.
 
 ## Requirements
 
@@ -29,10 +29,23 @@ just dev
 | `MYJCARD_DATABASE_URL` | `postgresql+asyncpg://` URL of role `myjcard_app` (required) |
 | `MYJCARD_MIGRATIONS_DATABASE_URL` | `postgresql+asyncpg://` URL of role `myjcard_owner`, read only by Alembic |
 | `MYJCARD_PUBLIC_ORIGIN` | Public `https` origin, without path (required) |
+| `FORWARDED_ALLOW_IPS` | Address of the reverse proxy whose `X-Forwarded-For` is believed. With `MYJCARD_ENV=prod` the HTTP app only starts if it is exactly one IP address, set as an environment variable; `migrate` and the jobs do not need it |
 | `MYJCARD_MEDIA_ROOT` | Media directory (required) |
 | `MYJCARD_MEDIA_DELIVERY` | `x-accel` (default) or `direct`, which only `local` accepts |
 | `MYJCARD_LOG_LEVEL` | `debug`, `info` (default), `warning` or `error` |
 | `OTEL_SDK_DISABLED` | `true` disables tracing and metrics; the standard `OTEL_EXPORTER_OTLP_*` variables configure the OTLP gRPC exporter |
+
+## The user
+
+There is one user. These commands of `myjcard-jobs` ask for everything in the terminal and never take a password as an argument or variable:
+
+| Command | Does |
+|---------|------|
+| `just jobs create-user` | Creates the user; fails if there is one. The time zone is a current name of `zone.tab`, such as `America/Santiago` |
+| `just jobs set-password` | Changes the password and closes every session |
+| `just jobs purge-sessions` | Deletes ended sessions and old entries of the access log; needs no terminal |
+
+In production: `docker compose exec api myjcard-jobs create-user`.
 
 ## Recipes
 
@@ -56,6 +69,8 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 
 - Layers: `app/api` (routers) calls `app/services` (use cases), which call `app/domain` (pure, no I/O) and `app/infra` (database, observability). A test enforces the import rules. A router gets its database session from the `Session` dependency; the service commits, and whatever is not committed is rolled back.
 - Integration tests take the app from the `database_app` fixture: everything it commits is rolled back at the end of the test. All its sessions share one connection, so a test with concurrent requests needs a normal app and has to clean up.
+- Every route uses `SecuredRoute` as `route_class`, which checks the session, the origin and the CSRF token before it reads the body, and declares `require_scope(...)` or `WebAccess`. A test fails otherwise. It also declares the 400, 401 and 403 that this adds. A body over 1 MB gives 413; a subclass can change `max_body_bytes`.
+- Attempt limits and wait times live in memory, so there is one worker. The networks of past logins, which keep a share of the password checks, are read again from `audit_log` after a restart.
 - Once a request is authenticated, `bind_principal` of `app/api/context.py` puts the user in every log line. It is the only way: a `principal` passed as text is treated as untrusted. Logs keep only the class, SQLSTATE and constraint of a database error, and never request headers.
 - Errors are RFC 9457 `application/problem+json` with a stable `code`. `instance` is `urn:uuid:<request id>`, and every response carries the same id in `X-Request-ID`. Declare every error of an endpoint with `responses=problem_responses(404, 422)`; an endpoint with inputs always needs 422, and a test fails without it.
 - `openapi.json` is the contract that `myjcard-web` generates its types from. After changing an endpoint, a model or FastAPI, run `just openapi` and commit the file. If it conflicts in a merge, run the recipe again instead of editing it.
