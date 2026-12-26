@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from uuid import UUID
 
-from app.domain.card_limits import CardLimitCode, CardLimitError
+from app.domain.card_limits import CardLimitError
 from app.domain.card_text import plain_text, text_for_checksum
 from app.domain.markup import UNSTORABLE, parse_markup
 from app.domain.note_tags import clean_tag
@@ -112,8 +112,6 @@ def plan_cards(
     except TemplateError as error:
         raise _refused_template(error) from None
     except CardLimitError as error:
-        if error.code is CardLimitCode.FIELD_TOO_LONG and error.field is not None:
-            raise _refused_field(error.field, error.code.value, "the field is too long") from None
         raise invalid(error.code.value, "A card of this note is too large.") from None
     if not plan:
         raise invalid("note_without_cards", "No card of this note would have a front.")

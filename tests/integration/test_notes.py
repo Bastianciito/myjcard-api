@@ -11,7 +11,7 @@ from app.domain.note_rules import plan_cards
 from app.services import notes as note_service
 from sqlalchemy import text
 
-from tests.integration.api import NOTE_TYPES, Api, problem, statements, waiting, waits_for
+from tests.integration.api import DECKS, NOTE_TYPES, Api, problem, statements, waiting, waits_for
 from tests.integration.notes import (
     BASIC,
     NOTES,
@@ -511,3 +511,46 @@ async def test_ac_wp107_the_longest_first_field_is_saved_and_found(api: Api, fro
 
     listed = (await api.get(NOTES, q=front[-20:].strip())).json()["items"]
     assert [item["id"] for item in listed] == [note["id"]]
+
+
+async def test_ac_wp107_a_deck_deleted_while_the_note_is_rendered_is_not_found(
+    shared_api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    started, finish = threading.Event(), threading.Event()
+
+    def held(*arguments: Any) -> Any:
+        started.set()
+        assert finish.wait(timeout=10)
+        return plan_cards(*arguments)
+
+    monkeypatch.setattr(note_service, "plan_cards", held)
+    saved = asyncio.ensure_future(api.post(notes_of(deck), basic("a")))
+    while not started.is_set():
+        assert not saved.done()
+        await asyncio.sleep(0.01)
+    assert (await api.delete(f"{DECKS}/{deck['id']}")).status_code == 204
+    finish.set()
+
+    assert problem(await saved) == (404, "deck_not_found")
+    assert await stored(api) == (0, 0)
+
+
+async def test_ac_wp107_a_note_deleted_while_its_change_waits_is_not_found(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    note = await create(api, deck, basic("a"))
+
+    async with api.site.app.state.session_factory() as holder:
+        await holder.execute(text(LOCKED_TYPE))
+        async with asyncio.timeout(30):
+            task = asyncio.ensure_future(api.patch(note_path(note), {"tags": ["x"]}))
+            while await waiting(api) == 0:
+                assert not task.done(), task.result().text
+        assert (await api.delete(note_path(note))).status_code == 204
+        await holder.commit()
+
+    assert problem(await task) == (404, "note_not_found")
