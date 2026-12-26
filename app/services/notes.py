@@ -346,7 +346,7 @@ class NoteService:
         if changes.tags is not None:
             row.tags = clean_tags(changes.tags)
         row.version += 1
-        row.updated_at = func.now()
+        row.updated_at = func.clock_timestamp()
         await session.flush()
         await session.refresh(row)
         cards = await Cards(session, user_id).of_note(row.id)
