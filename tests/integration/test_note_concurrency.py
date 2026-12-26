@@ -1,6 +1,5 @@
 import asyncio
 import threading
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -90,26 +89,29 @@ async def test_ac_wp107_a_note_being_rendered_holds_no_connection_and_no_lock(
 
 
 async def test_ac_wp107_listing_decks_keeps_answering_while_15_heavy_notes_are_saved(
-    shared_api: Api,
+    shared_api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api = shared_api
     deck = await api.deck("deck")
     many = " ".join(f"{{{{c{number}::w{number}}}}}" for number in range(1, 101))
     long = "**a** " * 2_000
 
-    saving = asyncio.gather(
-        *(api.post(notes_of(deck), cloze(f"n{n} {many} {long}")) for n in range(15))
-    )
-    waited: list[float] = []
-    while not saving.done():
-        before = time.monotonic()
-        assert (await api.get(DECKS)).status_code == 200
-        waited.append(time.monotonic() - before)
-        await asyncio.sleep(0.05)
+    async with held_rendering(monkeypatch) as held:
+        saving = [
+            asyncio.ensure_future(api.post(notes_of(deck), cloze(f"n{n} {many} {long}")))
+            for n in range(15)
+        ]
+        await rendering(held, saving[0])
+        await asyncio.sleep(1)
+        async with asyncio.timeout(5):
+            listed = await api.get(DECKS)
+        used = connections_in_use(api)
+        held.release.set()
+        responses = await asyncio.gather(*saving)
 
-    assert [response.status_code for response in await saving] == [201] * 15
+    assert (listed.status_code, used) == (200, 0)
+    assert [response.status_code for response in responses] == [201] * 15
     assert await stored(api) == (15, 1500)
-    assert max(waited) < 5
 
 
 async def test_ac_wp107_a_type_changed_while_a_note_is_rendered_renders_it_again(
