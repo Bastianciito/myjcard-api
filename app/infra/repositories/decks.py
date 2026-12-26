@@ -19,8 +19,8 @@ from sqlalchemy.sql.elements import ColumnElement
 
 from app.domain.scheduling import CardState
 from app.infra.db.ltree import Ltree
-from app.infra.db.models import UserRow
 from app.infra.db.study_models import CardRow, DeckPresetRow, DeckRow, ReviewLogRow
+from app.infra.repositories.locks import lock_owner
 
 ONE_DAY = timedelta(days=1)
 IN_STEPS = (CardState.LEARNING.value, CardState.RELEARNING.value)
@@ -42,6 +42,14 @@ class Waiting:
 
 
 @dataclass(frozen=True, slots=True)
+class Window:
+    today: date
+    day_start: datetime
+    day_end: datetime
+    learning_until: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class Answered:
     new: int = 0
     reviews: int = 0
@@ -53,8 +61,7 @@ class Decks:
         self._user_id = user_id
 
     async def lock_tree(self) -> None:
-        query = select(UserRow.id).where(UserRow.id == self._user_id)
-        await self._session.execute(query.with_for_update(key_share=True))
+        await lock_owner(self._session, self._user_id)
 
     async def get(self, deck_id: UUID) -> DeckRow | None:
         query = select(DeckRow).where(DeckRow.id == deck_id, DeckRow.user_id == self._user_id)
@@ -171,15 +178,7 @@ class Decks:
         rows = await self._session.execute(query)
         return {deck_id: Answered(new, reviews) for deck_id, new, reviews in rows}
 
-    async def waiting(
-        self,
-        deck_ids: Sequence[UUID],
-        *,
-        today: date,
-        day_start: datetime,
-        day_end: datetime,
-        learning_until: datetime,
-    ) -> dict[UUID, Waiting]:
+    async def waiting(self, deck_ids: Sequence[UUID], window: Window) -> dict[UUID, Waiting]:
         in_steps = CardRow.state.in_(IN_STEPS)
         interval = CardRow.due - CardRow.last_review
         scheduled_in_days = or_(
@@ -190,16 +189,18 @@ class Decks:
                 CardRow.deck_id,
                 func.count().filter(CardRow.state == CardState.NEW.value),
                 func.count().filter(
-                    in_steps & (interval < ONE_DAY) & (CardRow.due <= learning_until)
+                    in_steps & (interval < ONE_DAY) & (CardRow.due <= window.learning_until)
                 ),
                 func.count().filter(
-                    scheduled_in_days & (CardRow.due < day_end) & (CardRow.last_review < day_start)
+                    scheduled_in_days
+                    & (CardRow.due < window.day_end)
+                    & (CardRow.last_review < window.day_start)
                 ),
             )
             .where(
                 CardRow.deck_id.in_(deck_ids),
                 ~CardRow.suspended,
-                or_(CardRow.buried_until.is_(None), CardRow.buried_until <= today),
+                or_(CardRow.buried_until.is_(None), CardRow.buried_until <= window.today),
             )
             .group_by(CardRow.deck_id)
         )

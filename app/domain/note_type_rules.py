@@ -16,6 +16,7 @@ from app.domain.templates import (
     is_valid_field_name,
 )
 
+MAX_NOTE_TYPES = 100
 MAX_TYPE_FIELDS = 50
 MAX_TYPE_TEMPLATES = 20
 MAX_NOTE_CARDS = 100

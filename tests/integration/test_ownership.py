@@ -161,3 +161,14 @@ async def test_ac_wp106_lists_and_names_show_nothing_of_another_user(
     assert strangers.note_type not in {item["id"] for item in types}
     assert (len(presets), len(types)) == (1, 5)
     assert (await api.post(DECKS, {"name": "Theirs"})).status_code == 201
+
+
+async def test_ac_wp106_the_counters_of_every_deck_hold_no_deck_of_another_user(
+    strangers: Strangers,
+) -> None:
+    api = strangers.api
+    mine = await api.deck("Mine")
+
+    items = (await api.get(f"{DECKS}/stats")).json()["items"]
+
+    assert [item["deck_id"] for item in items] == [mine["id"]]

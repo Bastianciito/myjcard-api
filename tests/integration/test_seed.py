@@ -11,7 +11,7 @@ from app.services import accounts
 from app.services import seed as seed_service
 from app.services.clock import utc_now
 from app.services.decks import Deck, DeckService
-from app.services.seed import Seeder
+from app.services.seed import Seeder, SeedError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
@@ -199,3 +199,38 @@ async def test_ac_wp106_a_seed_that_stopped_after_the_first_deck_is_finished_by_
     async with session_factory() as session:
         names = await session.scalars(text("SELECT name::text FROM app.decks ORDER BY name"))
         assert list(names) == ["Ejemplo", "Japonés"]
+
+
+def test_ac_wp106_seed_dev_with_the_example_environment_says_what_is_missing(
+    environment: dict[str, str], migrated_database: DatabaseServer, tmp_path: Path
+) -> None:
+    example = (REPO_ROOT / ".env.example").read_text()
+    [line] = [line for line in example.splitlines() if line.startswith("MYJCARD_SEED_PASSWORD")]
+    assert line == "MYJCARD_SEED_PASSWORD="
+
+    result = seed(environment | {"MYJCARD_SEED_PASSWORD": ""}, tmp_path)
+
+    assert result.returncode == 1
+    assert result.stderr == "error: set MYJCARD_SEED_PASSWORD to create the user\n"
+    assert rows(migrated_database, COUNTS) == [(0, 0, 0, 0, 0)]
+
+
+@pytest.mark.anyio
+async def test_ac_wp106_seed_dev_adds_no_note_type_over_the_limit(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    async with session_factory.begin() as session:
+        await session.execute(text("DELETE FROM app.note_types WHERE name = 'Escucha'"))
+        await session.execute(
+            text(
+                "INSERT INTO app.note_types (user_id, name, kind) SELECT u.id, 'own ' || n, "
+                "'standard' FROM app.users u, generate_series(1, 96) n"
+            )
+        )
+
+    with pytest.raises(SeedError, match="100"):
+        await Seeder(session_factory, utc_now).run(None)
+
+    async with session_factory() as session:
+        assert await session.scalar(text("SELECT count(*) FROM app.note_types")) == 100

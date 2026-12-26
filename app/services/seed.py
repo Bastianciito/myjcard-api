@@ -4,6 +4,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.domain.note_type_rules import MAX_NOTE_TYPES
 from app.domain.seed_content import SEED_DECK_PATH, SEED_TIMEZONE, SEED_USERNAME
 from app.domain.starting_content import STARTING_NOTE_TYPES
 from app.infra.repositories.accounts import Accounts
@@ -57,7 +58,11 @@ class Seeder:
 
     async def _add_missing_note_types(self, user_id: UUID) -> None:
         async with self.sessions.begin() as session:
-            present = await NoteTypes(session, user_id).names()
-            for note_type in STARTING_NOTE_TYPES:
-                if note_type.name.lower() not in present:
-                    await add_starting_note_type(session, user_id, note_type)
+            present = await NoteTypes(session, user_id).lock_names()
+            missing = [item for item in STARTING_NOTE_TYPES if item.name.lower() not in present]
+            if len(present) + len(missing) > MAX_NOTE_TYPES:
+                raise SeedError(
+                    f"a user has at most {MAX_NOTE_TYPES} note types: delete some and run again"
+                )
+            for note_type in missing:
+                await add_starting_note_type(session, user_id, note_type)

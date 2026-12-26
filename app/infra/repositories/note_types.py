@@ -3,6 +3,7 @@ from uuid import UUID
 
 from sqlalchemy import delete, exists, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.infra.db.study_models import (
     CardRow,
@@ -11,6 +12,7 @@ from app.infra.db.study_models import (
     NoteTypeRow,
     NoteTypeTemplateRow,
 )
+from app.infra.repositories.locks import lock_owner
 
 
 class NoteTypes:
@@ -26,12 +28,20 @@ class NoteTypes:
             query = query.with_for_update()
         return await self._session.scalar(query)
 
+    async def lock_names(self) -> set[str]:
+        await lock_owner(self._session, self._user_id)
+        return await self.names()
+
     async def names(self) -> set[str]:
         query = select(NoteTypeRow.name).where(NoteTypeRow.user_id == self._user_id)
         return {name.lower() for name in await self._session.scalars(query)}
 
     async def page(self, after: UUID | None, size: int) -> Sequence[NoteTypeRow]:
-        query = select(NoteTypeRow).where(NoteTypeRow.user_id == self._user_id)
+        query = (
+            select(NoteTypeRow)
+            .where(NoteTypeRow.user_id == self._user_id)
+            .options(defer(NoteTypeRow.css, raiseload=True))
+        )
         if after is not None:
             query = query.where(NoteTypeRow.id > after)
         return (await self._session.scalars(query.order_by(NoteTypeRow.id).limit(size))).all()

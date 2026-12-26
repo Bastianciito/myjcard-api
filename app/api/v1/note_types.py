@@ -106,20 +106,23 @@ class NoteTypeTemplate(BaseModel):
     back: str
 
 
-class NoteTypeDetail(BaseModel):
+class NoteTypeSummary(BaseModel):
     id: UUID
     name: str
     kind: Literal["standard", "cloze"]
-    css: str
     allow_duplicates: bool
     fields: list[NoteTypeField]
-    templates: list[NoteTypeTemplate]
     version: int
     created_at: datetime
 
 
+class NoteTypeDetail(NoteTypeSummary):
+    css: str
+    templates: list[NoteTypeTemplate]
+
+
 class NoteTypeList(BaseModel):
-    items: list[NoteTypeDetail]
+    items: list[NoteTypeSummary]
     next_cursor: str | None
 
 
@@ -133,8 +136,9 @@ def _detail(note_type: NoteType) -> NoteTypeDetail:
 
 @router.get(
     "",
-    summary="List note types with their fields and templates",
+    summary="List note types with their fields",
     description=(
+        "Templates and CSS come only with each type. "
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
         "422 `validation_error` or `invalid_cursor`."
     ),
@@ -145,7 +149,10 @@ async def list_note_types(
 ) -> NoteTypeList:
     found = await _service(request).page(access.user.id, after_of(cursor), limit + 1)
     items, next_cursor = page_of(found, limit)
-    return NoteTypeList(items=[_detail(item) for item in items], next_cursor=next_cursor)
+    return NoteTypeList(
+        items=[NoteTypeSummary.model_validate(item, from_attributes=True) for item in items],
+        next_cursor=next_cursor,
+    )
 
 
 @router.post(
@@ -155,7 +162,8 @@ async def list_note_types(
     description=(
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
         "`origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken` or `conflict`, "
-        "413 `content_too_large`, 422 `validation_error`, `invalid_field_name`, "
+        "413 `content_too_large`, 422 `validation_error`, `note_type_limit_reached`, "
+        "`invalid_field_name`, "
         "`duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, "
         "`card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, "
         "`template_unbalanced_section`, `template_front_side_on_front` or "

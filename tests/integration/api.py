@@ -1,6 +1,6 @@
 import asyncio
-from collections.abc import AsyncIterator, Awaitable
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from typing import Any
@@ -10,7 +10,7 @@ import httpx
 from app.infra.db.study_models import CardRow, NoteRow
 from app.infra.repositories.starting_content import add_starting_content
 from fastapi import FastAPI
-from sqlalchemy import insert, text
+from sqlalchemy import event, insert, text
 
 from tests.integration.accounts import ORIGIN, Clock, Site, Visitor
 
@@ -74,7 +74,7 @@ class Api:
     async def note_type(self, name: str) -> dict[str, Any]:
         response = await self.get(NOTE_TYPES, limit=200)
         [found] = [item for item in response.json()["items"] if item["name"] == name]
-        result: dict[str, Any] = found
+        result: dict[str, Any] = (await self.get(f"{NOTE_TYPES}/{found['id']}")).json()
         return result
 
     async def user_id(self) -> UUID:
@@ -165,6 +165,21 @@ async def waits_for(
         was_waiting = not task.done()
         await holder.commit()
     return was_waiting, await task
+
+
+@contextmanager
+def statements(api: Api) -> Iterator[list[str]]:
+    sent: list[str] = []
+
+    def keep(*arguments: object) -> None:
+        sent.append(str(arguments[2]))
+
+    engine = api.site.app.state.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", keep)
+    try:
+        yield sent
+    finally:
+        event.remove(engine, "before_cursor_execute", keep)
 
 
 async def add_content(site: Site) -> None:

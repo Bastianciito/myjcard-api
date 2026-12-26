@@ -33,7 +33,7 @@ just dev
 | `MYJCARD_MEDIA_ROOT` | Media directory (required) |
 | `MYJCARD_MEDIA_DELIVERY` | `x-accel` (default) or `direct`, which only `local` accepts |
 | `MYJCARD_LOG_LEVEL` | `debug`, `info` (default), `warning` or `error` |
-| `MYJCARD_SEED_PASSWORD` | Password of the user that `seed-dev` creates, 15 to 128 characters; read only by that command |
+| `MYJCARD_SEED_PASSWORD` | Password of the user that `seed-dev` creates, 15 to 128 characters; empty in `.env.example`, so set your own; read only by that command |
 | `OTEL_SDK_DISABLED` | `true` disables tracing and metrics; the standard `OTEL_EXPORTER_OTLP_*` variables configure the OTLP gRPC exporter |
 
 ## The user
@@ -45,15 +45,18 @@ There is one user. These commands of `myjcard-jobs` ask for everything in the te
 | `just jobs create-user` | Creates the user with the default preset and the five starting note types; fails if there is one. The time zone is a current name of `zone.tab`, such as `America/Santiago` |
 | `just jobs set-password` | Changes the password and closes every session |
 | `just jobs purge-sessions` | Deletes ended sessions and old entries of the access log; needs no terminal |
-| `just jobs seed-dev` | Only with `MYJCARD_ENV=local`: creates `dev@localhost` with `MYJCARD_SEED_PASSWORD`, or uses the user that exists, and the deck `Ejemplo::Japonés`; if the deck is there, it changes nothing |
+| `just jobs seed-dev` | Only with `MYJCARD_ENV=local`: creates `dev@localhost` with `MYJCARD_SEED_PASSWORD`, or uses the user that exists (then no password is needed), and the deck `Ejemplo::Japonés`; if the deck is there, it changes nothing |
 
 In production: `docker compose exec api myjcard-jobs create-user`.
 
 ## Decks, presets and note types
 
-- Lists take `?cursor=&limit=` (1 to 200, 50 by default) and answer `next_cursor`.
-- A `PATCH` needs `If-Match` with the `ETag` of the resource, which is its `version` in quotes, or `*`; another value gives 412. It changes only what is sent.
-- A change that reads and writes several rows locks first: decks lock the row of the user, note types their own row. The database keeps the rest: `services/refusing.py` turns its refusals into 409 or 422.
+- Lists take `?cursor=&limit=` (1 to 200, 50 by default), go by id and answer `next_cursor`. There is no `GET /presets/{id}`: `version` comes with the list.
+- `GET /decks/stats` gives the counters of every deck at once, without pages; `GET /decks/{id}/stats` those of one.
+- `GET /note-types` gives the fields of each type; templates and CSS come with `GET /note-types/{id}`.
+- A user has at most 1,000 decks, 100 note types and 100 presets, the starting ones included.
+- A `PATCH` needs `If-Match` with the `ETag` of the resource, which is its `version` in quotes (also with the `-gzip` or `-zstd` that the proxy adds when it compresses), or `*`; another value gives 412 and none 422. It changes only what is sent.
+- A change that reads and writes several rows locks first: decks, new presets and new note types lock the row of the user; changes of a preset or note type lock their own row. A change waits at most 5 s for another one and then gives 409 `conflict`. The database keeps the rest: `services/refusing.py` turns its refusals into 409 or 422.
 
 ## Recipes
 

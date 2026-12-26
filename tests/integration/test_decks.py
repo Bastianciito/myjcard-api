@@ -5,7 +5,15 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from tests.integration.api import DECKS, PRESETS, Api, one_after_the_other, problem, waits_for
+from tests.integration.api import (
+    DECKS,
+    PRESETS,
+    Api,
+    one_after_the_other,
+    problem,
+    statements,
+    waits_for,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -458,3 +466,60 @@ async def test_ac_wp106_a_card_buried_until_today_counts_and_one_reviewed_today_
     )
 
     assert await counts(api, deck) == (1, 0, 0)
+
+
+async def all_counts(api: Api) -> dict[str, tuple[int, int, int]]:
+    response = await api.get(f"{DECKS}/stats")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert [item["deck_id"] for item in items] == sorted(item["deck_id"] for item in items)
+    return {item["deck_id"]: (item["new"], item["learning"], item["review"]) for item in items}
+
+
+async def test_ac_wp106_the_counters_of_every_deck_come_in_one_request(api: Api) -> None:
+    tight = await api.created(
+        PRESETS, {"name": "tight", "options": {"new_per_day": 3, "reviews_per_day": 2}}
+    )
+    top = await api.created(DECKS, {"name": "top", "preset_id": tight["id"]})
+    below = await api.deck("below", top)
+    deeper = await api.deck("deeper", below)
+    aside = await api.deck("aside")
+    empty = await api.deck("empty", aside)
+    note_type = await api.note_type("Básica")
+    template = note_type["templates"][0]["id"]
+    now: datetime = api.site.clock.now
+    due = now - timedelta(days=1)
+    for deck in (top, below, deeper, aside):
+        for values in (
+            {},
+            {},
+            {"state": 2, "due": due, "last_review": due - timedelta(days=3)},
+            {"state": 1, "due": due, "last_review": due - timedelta(minutes=10), "step": 0},
+        ):
+            note_id = await api.add_note(note_type, ["front", "back"])
+            await api.add_card(note_id, deck, template, **values)
+
+    everything = await all_counts(api)
+
+    decks = (top, below, deeper, aside, empty)
+    assert everything == {deck["id"]: await counts(api, deck) for deck in decks}
+    assert everything[top["id"]] == (3, 3, 2)
+    assert everything[aside["id"]] == (2, 1, 1)
+    assert everything[empty["id"]] == (0, 0, 0)
+
+
+async def test_ac_wp106_the_counters_of_every_deck_take_the_same_queries(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    assert await all_counts(api) == {}
+    parent = await api.deck("a")
+    with statements(api) as one:
+        await all_counts(api)
+    for number in range(20):
+        parent = await api.deck(f"deck {number}", parent if number % 5 else None)
+
+    with statements(api) as many:
+        assert len(await all_counts(api)) == 21
+
+    assert len(one) == len(many) > 0

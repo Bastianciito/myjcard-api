@@ -202,7 +202,7 @@ def test_ac3_env_example_holds_the_local_values_of_the_spec() -> None:
         "MYJCARD_MEDIA_DELIVERY": "direct",
         "MYJCARD_LOG_LEVEL": "debug",
         "OTEL_SDK_DISABLED": "true",
-        "MYJCARD_SEED_PASSWORD": "local-dev-password-only",
+        "MYJCARD_SEED_PASSWORD": "",
     }
 
 

@@ -373,3 +373,72 @@ async def test_ac_wp106_two_changes_of_a_preset_with_one_etag_do_not_lose_either
     )
 
     assert (first.status_code, second.status_code) == (200, 412)
+
+
+@pytest.mark.parametrize("sent", ['"1-gzip"', '"1-zstd"', '"9", "1-zstd"'])
+async def test_ac_wp106_an_etag_with_the_suffix_of_the_proxy_is_the_same_version(
+    api: Api, sent: str
+) -> None:
+    preset = await default_preset(api)
+
+    response = await api.patch(f"{PRESETS}/{preset['id']}", {"name": "b"}, sent)
+
+    assert response.status_code == 200, response.text
+    assert response.headers["ETag"] == '"2"'
+
+
+@pytest.mark.parametrize(
+    "sent", ["1", "1-gzip", '"2-gzip"', '"1-br"', '"1-gzip-zstd"', 'W/"1-gzip"', '"1"-gzip']
+)
+async def test_ac_wp106_another_shape_of_etag_matches_nothing(api: Api, sent: str) -> None:
+    preset = await default_preset(api)
+
+    response = await api.patch(f"{PRESETS}/{preset['id']}", {"name": "b"}, sent)
+
+    assert problem(response) == (412, "precondition_failed")
+
+
+async def test_ac_wp106_a_list_has_50_items_unless_another_limit_is_asked(api: Api) -> None:
+    for number in range(50):
+        await api.created(PRESETS, {"name": f"preset {number}"})
+
+    first = (await api.get(PRESETS)).json()
+    second = (await api.get(PRESETS, cursor=first["next_cursor"])).json()
+
+    ids = [item["id"] for item in first["items"] + second["items"]]
+    assert (len(first["items"]), len(second["items"]), second["next_cursor"]) == (50, 1, None)
+    assert ids == sorted(ids)
+
+
+async def test_ac_wp106_there_is_no_route_to_read_one_preset(api: Api) -> None:
+    preset = await default_preset(api)
+
+    response = await api.get(f"{PRESETS}/{preset['id']}")
+
+    assert response.status_code == 405
+
+
+async def test_ac_wp106_a_user_has_at_most_100_presets_with_the_starting_one(api: Api) -> None:
+    for number in range(99):
+        await api.created(PRESETS, {"name": f"preset {number}"})
+
+    response = await api.post(PRESETS, {"name": "one more"})
+
+    assert problem(response) == (422, "preset_limit_reached")
+    assert await api.site.rows("SELECT count(*) FROM app.deck_presets") == [(100,)]
+
+
+async def test_ac_wp106_two_presets_made_at_once_do_not_pass_the_limit(shared_api: Api) -> None:
+    api = shared_api
+    for number in range(98):
+        await api.created(PRESETS, {"name": f"preset {number}"})
+
+    first, second = await one_after_the_other(
+        api,
+        "SELECT 1 FROM app.users FOR UPDATE",
+        api.post(PRESETS, {"name": "a"}),
+        api.post(PRESETS, {"name": "b"}),
+    )
+
+    assert first.status_code == 201, first.text
+    assert problem(second) == (422, "preset_limit_reached")

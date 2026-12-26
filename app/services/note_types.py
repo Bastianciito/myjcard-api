@@ -8,6 +8,7 @@ import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.note_type_rules import (
+    MAX_NOTE_TYPES,
     NoteSample,
     TemplateSource,
     check_definition,
@@ -71,6 +72,17 @@ class NoteType:
     allow_duplicates: bool
     fields: Sequence[Field]
     templates: Sequence[Template]
+    version: int
+    created_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class NoteTypeSummary:
+    id: UUID
+    name: str
+    kind: str
+    allow_duplicates: bool
+    fields: Sequence[Field]
     version: int
     created_at: datetime
 
@@ -144,6 +156,18 @@ async def _complete(repository: NoteTypes, rows: Sequence[NoteTypeRow]) -> list[
         )
         for row in rows
     ]
+
+
+def _summarised(row: NoteTypeRow, fields: Sequence[NoteTypeFieldRow]) -> NoteTypeSummary:
+    return NoteTypeSummary(
+        row.id,
+        row.name,
+        row.kind,
+        row.allow_duplicates,
+        [_field(item) for item in fields if item.note_type_id == row.id],
+        row.version,
+        row.created_at,
+    )
 
 
 async def _check(
@@ -277,10 +301,12 @@ def _shape(fields: Sequence[Field], templates: Sequence[Template]) -> tuple[list
 class NoteTypeService:
     sessions: async_sessionmaker[AsyncSession]
 
-    async def page(self, user_id: UUID, after: UUID | None, size: int) -> list[NoteType]:
+    async def page(self, user_id: UUID, after: UUID | None, size: int) -> list[NoteTypeSummary]:
         async with self.sessions() as session:
             repository = NoteTypes(session, user_id)
-            return await _complete(repository, await repository.page(after, size))
+            rows = await repository.page(after, size)
+            fields = await repository.fields_of([row.id for row in rows])
+        return [_summarised(row, fields) for row in rows]
 
     async def get(self, user_id: UUID, note_type_id: UUID) -> NoteType:
         async with self.sessions() as session:
@@ -296,6 +322,11 @@ class NoteTypeService:
         with refusing(REFUSALS):
             async with self.sessions.begin() as session:
                 repository = NoteTypes(session, user_id)
+                if len(await repository.lock_names()) >= MAX_NOTE_TYPES:
+                    raise invalid(
+                        "note_type_limit_reached",
+                        f"A user has at most {MAX_NOTE_TYPES} note types.",
+                    )
                 new_ids = await _ids_for_new(repository, new.fields, new.templates)
                 fields = _fields_after((), new.fields, new_ids)
                 templates = _templates_after((), new.templates, new_ids)

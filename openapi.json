@@ -182,6 +182,51 @@
         "title": "DeckStats",
         "type": "object"
       },
+      "DeckStatsItem": {
+        "properties": {
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "learning": {
+            "title": "Learning",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "review": {
+            "title": "Review",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "learning",
+          "review",
+          "deck_id"
+        ],
+        "title": "DeckStatsItem",
+        "type": "object"
+      },
+      "DeckStatsList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DeckStatsItem"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "DeckStatsList",
+        "type": "object"
+      },
       "DeckUpdate": {
         "additionalProperties": false,
         "properties": {
@@ -450,12 +495,12 @@
           "id",
           "name",
           "kind",
-          "css",
           "allow_duplicates",
           "fields",
-          "templates",
           "version",
-          "created_at"
+          "created_at",
+          "css",
+          "templates"
         ],
         "title": "NoteTypeDetail",
         "type": "object"
@@ -483,7 +528,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/NoteTypeDetail"
+              "$ref": "#/components/schemas/NoteTypeSummary"
             },
             "title": "Items",
             "type": "array"
@@ -505,6 +550,58 @@
           "next_cursor"
         ],
         "title": "NoteTypeList",
+        "type": "object"
+      },
+      "NoteTypeSummary": {
+        "properties": {
+          "allow_duplicates": {
+            "title": "Allow Duplicates",
+            "type": "boolean"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/NoteTypeField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "standard",
+              "cloze"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "allow_duplicates",
+          "fields",
+          "version",
+          "created_at"
+        ],
+        "title": "NoteTypeSummary",
         "type": "object"
       },
       "NoteTypeTemplate": {
@@ -1517,6 +1614,58 @@
         ]
       }
     },
+    "/api/v1/decks/stats": {
+      "get": {
+        "description": "All the decks in one answer, without pages, each with the numbers of `/decks/{deck_id}/stats`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`.",
+        "operationId": "list_deck_stats_api_v1_decks_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckStatsList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          }
+        },
+        "summary": "Cards of every deck that wait today",
+        "tags": [
+          "decks"
+        ]
+      }
+    },
     "/api/v1/decks/{deck_id}": {
       "delete": {
         "description": "Only when none of them has cards. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, 409 `deck_not_empty` or `conflict`, 422 `validation_error`.",
@@ -1715,12 +1864,12 @@
             }
           },
           {
-            "description": "The `ETag` of the resource, the quoted `version`.",
+            "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
             "in": "header",
             "name": "If-Match",
             "required": true,
             "schema": {
-              "description": "The `ETag` of the resource, the quoted `version`.",
+              "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
               "title": "If-Match",
               "type": "string"
             }
@@ -1953,7 +2102,7 @@
     },
     "/api/v1/note-types": {
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "description": "Templates and CSS come only with each type. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
         "operationId": "list_note_types_api_v1_note_types_get",
         "parameters": [
           {
@@ -2041,13 +2190,13 @@
             "description": "Unprocessable Content"
           }
         },
-        "summary": "List note types with their fields and templates",
+        "summary": "List note types with their fields",
         "tags": [
           "note-types"
         ]
       },
       "post": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `invalid_field_name`, `duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, `card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `note_type_limit_reached`, `invalid_field_name`, `duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, `card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "create_note_type_api_v1_note_types_post",
         "requestBody": {
           "content": {
@@ -2344,12 +2493,12 @@
             }
           },
           {
-            "description": "The `ETag` of the resource, the quoted `version`.",
+            "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
             "in": "header",
             "name": "If-Match",
             "required": true,
             "schema": {
-              "description": "The `ETag` of the resource, the quoted `version`.",
+              "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
               "title": "If-Match",
               "type": "string"
             }
@@ -2568,7 +2717,7 @@
         ]
       },
       "post": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `preset_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `preset_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `algorithm_not_available` or `preset_limit_reached`.",
         "operationId": "create_preset_api_v1_presets_post",
         "requestBody": {
           "content": {
@@ -2772,12 +2921,12 @@
             }
           },
           {
-            "description": "The `ETag` of the resource, the quoted `version`.",
+            "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
             "in": "header",
             "name": "If-Match",
             "required": true,
             "schema": {
-              "description": "The `ETag` of the resource, the quoted `version`.",
+              "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
               "title": "If-Match",
               "type": "string"
             }

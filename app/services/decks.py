@@ -1,3 +1,4 @@
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -11,7 +12,7 @@ from app.domain.queue import LEARN_AHEAD, DeckTree, StudyDeck, logical_day
 from app.domain.refusals import Precondition, Refusal, conflict, invalid, not_found
 from app.domain.text_rules import MAX_DECK_DEPTH
 from app.infra.db.study_models import DeckRow
-from app.infra.repositories.decks import Answered, Decks, Waiting
+from app.infra.repositories.decks import Answered, Decks, Waiting, Window
 from app.infra.repositories.presets import Presets
 from app.services.clock import Clock
 from app.services.presets import preset_not_found
@@ -104,31 +105,36 @@ class DeckService:
             return _described(await self._owned(Decks(session, user_id), deck_id))
 
     async def counts(self, user_id: UUID, deck_id: UUID, study: StudyClock) -> DeckCounts:
-        now = self.clock()
-        day = logical_day(now, ZoneInfo(study.timezone), study.day_start_hour)
         async with self.sessions() as session:
             decks = Decks(session, user_id)
             await self._owned(decks, deck_id)
-            answered = await decks.answered(day.start, day.end)
-            tree = DeckTree(
-                StudyDeck(
-                    deck_id=deck.deck_id,
-                    parent_id=deck.parent_id,
-                    new_per_day=deck.new_per_day,
-                    reviews_per_day=deck.reviews_per_day,
-                    new_answered=answered.get(deck.deck_id, Answered()).new,
-                    reviews_answered=answered.get(deck.deck_id, Answered()).reviews,
-                )
-                for deck in await decks.limits()
-            )
-            waiting = await decks.waiting(
-                list(tree.subtree(deck_id)),
-                today=day.date,
-                day_start=day.start,
-                day_end=day.end,
-                learning_until=now + LEARN_AHEAD,
-            )
+            tree, window = await self._today(decks, study)
+            waiting = await decks.waiting(list(tree.subtree(deck_id)), window)
         return _capped(tree, deck_id, waiting)
+
+    async def all_counts(self, user_id: UUID, study: StudyClock) -> list[tuple[UUID, DeckCounts]]:
+        async with self.sessions() as session:
+            decks = Decks(session, user_id)
+            tree, window = await self._today(decks, study)
+            waiting = await decks.waiting(tree.decks(), window)
+        return sorted(_all_capped(tree, waiting).items())
+
+    async def _today(self, decks: Decks, study: StudyClock) -> tuple[DeckTree, Window]:
+        now = self.clock()
+        day = logical_day(now, ZoneInfo(study.timezone), study.day_start_hour)
+        answered = await decks.answered(day.start, day.end)
+        tree = DeckTree(
+            StudyDeck(
+                deck_id=deck.deck_id,
+                parent_id=deck.parent_id,
+                new_per_day=deck.new_per_day,
+                reviews_per_day=deck.reviews_per_day,
+                new_answered=answered.get(deck.deck_id, Answered()).new,
+                reviews_answered=answered.get(deck.deck_id, Answered()).reviews,
+            )
+            for deck in await decks.limits()
+        )
+        return tree, Window(day.date, day.start, day.end, now + LEARN_AHEAD)
 
     async def create(
         self, user_id: UUID, name: str, parent_id: UUID | None, preset_id: UUID | None
@@ -219,3 +225,20 @@ def _capped(tree: DeckTree, deck_id: UUID, waiting: dict[UUID, Waiting]) -> Deck
         learning=sum(counts.learning for counts in waiting.values()),
         review=tree.capped_count(deck_id, reviews, lambda left: left.reviews),
     )
+
+
+def _all_capped(tree: DeckTree, waiting: dict[UUID, Waiting]) -> dict[UUID, DeckCounts]:
+    new = tree.capped_counts(
+        {deck: counts.new for deck, counts in waiting.items()}, lambda left: left.new
+    )
+    reviews = tree.capped_counts(
+        {deck: counts.reviews for deck, counts in waiting.items()}, lambda left: left.reviews
+    )
+    learning: Counter[UUID] = Counter()
+    for deck, counts in waiting.items():
+        for above in tree.lineage(deck):
+            learning[above] += counts.learning
+    return {
+        deck: DeckCounts(new=new[deck], learning=learning[deck], review=reviews[deck])
+        for deck in tree.decks()
+    }

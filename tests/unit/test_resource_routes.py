@@ -16,6 +16,7 @@ from starlette.routing import BaseRoute
 RESOURCES = ("/api/v1/decks", "/api/v1/presets", "/api/v1/note-types")
 SCOPES = {
     ("GET", "/api/v1/decks"): Scope.DECKS_READ,
+    ("GET", "/api/v1/decks/stats"): Scope.DECKS_READ,
     ("GET", "/api/v1/decks/{deck_id}"): Scope.DECKS_READ,
     ("GET", "/api/v1/decks/{deck_id}/stats"): Scope.DECKS_READ,
     ("POST", "/api/v1/decks"): Scope.DECKS_WRITE,

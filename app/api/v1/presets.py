@@ -169,7 +169,7 @@ async def list_presets(
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
         "`origin_rejected` or `csrf_invalid`, "
         "409 `preset_name_taken` or `conflict`, 413 `content_too_large`, "
-        "422 `validation_error` or `algorithm_not_available`."
+        "422 `validation_error`, `algorithm_not_available` or `preset_limit_reached`."
     ),
     responses=resource_responses(400, 401, 403, 409, 413, 422, etag_on=201),
 )

@@ -126,3 +126,15 @@ def test_ac_wp106_a_counter_is_capped_by_the_deck_its_subdecks_and_its_parents()
     assert tree.capped_count(deck_id(3), available, lambda counts: counts.new) == 2
     assert tree.capped_count(deck_id(4), available, lambda counts: counts.new) == 0
     assert tree.capped_count(deck_id(1), available, lambda counts: counts.new) == 4
+
+
+def test_ac_wp106_the_counters_of_all_decks_are_those_of_each_one() -> None:
+    tree = DeckTree([deck(1, new=4), deck(2, 1, new=3), deck(3, 2, new=2), deck(4, 2), deck(5)])
+    available = {deck_id(1): 9, deck_id(2): 1, deck_id(3): 9, deck_id(5): 7}
+
+    everything = tree.capped_counts(available, lambda counts: counts.new)
+
+    assert everything == {
+        deck_id(number): tree.capped_count(deck_id(number), available, lambda counts: counts.new)
+        for number in range(1, 6)
+    }

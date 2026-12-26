@@ -14,6 +14,9 @@ MAX_LEECH_THRESHOLD = 9999
 FSRS_PARAMETER_COUNT = len(LOWER_BOUNDS_PARAMETERS)
 
 
+MAX_PRESETS = 100
+
+
 class Algorithm(StrEnum):
     FSRS = "fsrs"
     SM2 = "sm2"

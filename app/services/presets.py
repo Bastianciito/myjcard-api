@@ -6,7 +6,7 @@ from uuid import UUID
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.domain.preset_rules import Algorithm
+from app.domain.preset_rules import MAX_PRESETS, Algorithm
 from app.domain.refusals import Precondition, conflict, invalid, not_found
 from app.infra.db.study_models import DeckPresetRow
 from app.infra.repositories.presets import Presets
@@ -97,6 +97,10 @@ class PresetService:
         with refusing(NAME_TAKEN):
             async with self.sessions.begin() as session:
                 presets = Presets(session, user_id)
+                if await presets.count_locked() >= MAX_PRESETS:
+                    raise invalid(
+                        "preset_limit_reached", f"A user has at most {MAX_PRESETS} presets."
+                    )
                 row = await presets.add(
                     {
                         "name": new.name,

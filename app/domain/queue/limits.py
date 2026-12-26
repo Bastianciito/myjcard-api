@@ -72,22 +72,48 @@ class DeckTree:
             reviews=min(counts.reviews for counts in lineage),
         )
 
+    def decks(self) -> tuple[UUID, ...]:
+        return tuple(self._decks)
+
     def capped_count(
         self,
         deck_id: UUID,
         available: Mapping[UUID, int],
         limit: Callable[[CardCounts], int],
     ) -> int:
+        taken = self._taken(self.subtree(deck_id), available, limit)
+        return self._under_parents(deck_id, taken, limit)
+
+    def capped_counts(
+        self, available: Mapping[UUID, int], limit: Callable[[CardCounts], int]
+    ) -> dict[UUID, int]:
+        taken = self._taken(self._decks, available, limit)
+        return {deck_id: self._under_parents(deck_id, taken, limit) for deck_id in self._decks}
+
+    def _taken(
+        self,
+        deck_ids: Iterable[UUID],
+        available: Mapping[UUID, int],
+        limit: Callable[[CardCounts], int],
+    ) -> Counter[UUID]:
         deepest_first = sorted(
-            self.subtree(deck_id), key=lambda below: len(self._lineages[below]), reverse=True
+            deck_ids, key=lambda deck_id: len(self._lineages[deck_id]), reverse=True
         )
         taken: Counter[UUID] = Counter()
         for current in deepest_first:
             own = taken[current] + available.get(current, 0)
             taken[current] = min(own, limit(self.left[current]))
             parent = self._decks[current].parent_id
-            if parent is not None and current != deck_id:
+            if parent is not None:
                 taken[parent] += taken[current]
+        return taken
+
+    def _under_parents(
+        self,
+        deck_id: UUID,
+        taken: Counter[UUID],
+        limit: Callable[[CardCounts], int],
+    ) -> int:
         return min(taken[deck_id], *(limit(self.left[above]) for above in self.lineage(deck_id)))
 
     def _find_lineage(self, deck_id: UUID) -> tuple[UUID, ...]:

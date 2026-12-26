@@ -12,6 +12,7 @@ from app.domain.text_rules import clean_name
 
 DEFAULT_PAGE = 50
 CURSOR = re.compile(r"[A-Za-z0-9_-]{22}")
+COMPRESSED_ETAG = re.compile(r'("[0-9]+)-(?:gzip|zstd)"')
 ETAG_HEADER = {
     "ETag": {
         "description": "The quoted `version`, to send back in `If-Match`.",
@@ -28,7 +29,13 @@ Name = Annotated[
 Cursor = Annotated[str | None, Query(description="The `next_cursor` of the page before.")]
 IfMatch = Annotated[
     str,
-    Header(alias="If-Match", description="The `ETag` of the resource, the quoted `version`."),
+    Header(
+        alias="If-Match",
+        description=(
+            "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` "
+            "that compression adds; or `*`."
+        ),
+    ),
 ]
 
 
@@ -44,8 +51,14 @@ def absent(description: str | None = None) -> Any:
     return Field(default=None, description=description, json_schema_extra=_without_null_default)
 
 
+def _uncompressed(tag: str) -> str:
+    compressed = COMPRESSED_ETAG.fullmatch(tag)
+    return tag if compressed is None else f'{compressed[1]}"'
+
+
 def precondition(if_match: str) -> Precondition:
-    versions = frozenset(tag.strip(" \t") for tag in if_match.split(","))
+    tags = (tag.strip(" \t") for tag in if_match.split(","))
+    versions = frozenset(_uncompressed(tag) for tag in tags)
     return Precondition(None if versions == {"*"} else versions)
 
 

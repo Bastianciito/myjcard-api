@@ -17,6 +17,7 @@ from tests.integration.api import (
     Api,
     one_after_the_other,
     problem,
+    statements,
     waits_for,
 )
 
@@ -41,6 +42,9 @@ TWO_SIDES: dict[str, Any] = {
         {"name": "Backward", "front": "{{Back}}", "back": "{{Front}}"},
     ],
 }
+
+
+HEAVY = ("css", "templates")
 
 
 def path_of(note_type: dict[str, Any]) -> str:
@@ -68,6 +72,7 @@ async def used(api: Api, body: dict[str, Any], values: list[str]) -> dict[str, A
 
 async def test_ac_wp106_the_default_note_types_are_there(api: Api) -> None:
     listed = (await api.get(NOTE_TYPES)).json()
+    found = [await reread(api, item) for item in listed["items"]]
 
     assert [
         (
@@ -76,7 +81,7 @@ async def test_ac_wp106_the_default_note_types_are_there(api: Api) -> None:
             tuple(field["name"] for field in item["fields"]),
             tuple((each["name"], each["front"], each["back"]) for each in item["templates"]),
         )
-        for item in listed["items"]
+        for item in found
     ] == [
         (
             note_type.name,
@@ -534,3 +539,67 @@ async def test_ac_wp106_every_id_that_the_api_makes_is_a_uuid_of_version_7(api: 
 
     assert len(set(ids)) == 8
     assert {identifier.version for identifier in ids} == {7}
+
+
+def small_type(name: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "fields": [{"name": "F"}],
+        "templates": [{"name": "t", "front": "{{F}}", "back": "x"}],
+    }
+
+
+async def test_ac_wp106_a_user_has_at_most_100_note_types_with_the_starting_ones(
+    api: Api,
+) -> None:
+    for number in range(95):
+        await api.created(NOTE_TYPES, small_type(f"type {number}"))
+
+    response = await api.post(NOTE_TYPES, small_type("one more"))
+
+    assert problem(response) == (422, "note_type_limit_reached")
+    assert await api.site.rows("SELECT count(*) FROM app.note_types") == [(100,)]
+
+
+async def test_ac_wp106_two_note_types_made_at_once_do_not_pass_the_limit(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    for number in range(94):
+        await api.created(NOTE_TYPES, small_type(f"type {number}"))
+
+    first, second = await one_after_the_other(
+        api,
+        "SELECT 1 FROM app.users FOR UPDATE",
+        api.post(NOTE_TYPES, small_type("a")),
+        api.post(NOTE_TYPES, small_type("b")),
+    )
+
+    assert first.status_code == 201, first.text
+    assert problem(second) == (422, "note_type_limit_reached")
+
+
+async def test_ac_wp106_the_list_of_note_types_has_fields_without_templates_or_css(
+    api: Api,
+) -> None:
+    created = await api.created(NOTE_TYPES, small_type("mine") | {"css": "a {}"})
+
+    items = (await api.get(NOTE_TYPES)).json()["items"]
+    [listed] = [item for item in items if item["id"] == created["id"]]
+    detail = (await api.get(path_of(created))).json()
+
+    assert listed == {key: value for key, value in created.items() if key not in HEAVY}
+    assert detail == created
+    assert set(detail) - set(listed) == set(HEAVY)
+
+
+async def test_ac_wp106_the_list_of_note_types_reads_no_template_and_no_css(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    with statements(api) as sent:
+        assert (await api.get(NOTE_TYPES)).status_code == 200
+
+    assert any("note_type_fields" in statement for statement in sent)
+    assert not any("note_type_templates" in statement for statement in sent)
+    assert not any("css" in statement for statement in sent)

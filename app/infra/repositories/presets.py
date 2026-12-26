@@ -1,10 +1,11 @@
 from collections.abc import Sequence
 from uuid import UUID
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infra.db.study_models import DeckPresetRow, FsrsParamSetRow
+from app.infra.repositories.locks import lock_owner
 
 ACTIVE = "active"
 RETIRED = "retired"
@@ -22,6 +23,11 @@ class Presets:
         if lock:
             query = query.with_for_update(key_share=True)
         return await self._session.scalar(query)
+
+    async def count_locked(self) -> int:
+        await lock_owner(self._session, self._user_id)
+        query = select(func.count()).where(DeckPresetRow.user_id == self._user_id)
+        return (await self._session.scalars(query)).one()
 
     async def default_id(self) -> UUID:
         query = select(DeckPresetRow.id).where(

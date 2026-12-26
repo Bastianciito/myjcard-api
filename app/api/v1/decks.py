@@ -69,6 +69,14 @@ class DeckStats(BaseModel):
     review: int
 
 
+class DeckStatsItem(DeckStats):
+    deck_id: UUID
+
+
+class DeckStatsList(BaseModel):
+    items: list[DeckStatsItem]
+
+
 def _service(request: Request) -> DeckService:
     return DeckService(request.app.state.session_factory, request.app.state.clock)
 
@@ -130,6 +138,29 @@ async def create_deck(
     )
     response.headers["ETag"] = etag(created.version)
     return _detail(created)
+
+
+@router.get(
+    "/stats",
+    summary="Cards of every deck that wait today",
+    description=(
+        "All the decks in one answer, without pages, each with the numbers of "
+        "`/decks/{deck_id}/stats`. "
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`."
+    ),
+    responses=resource_responses(400, 401, 403),
+)
+async def list_deck_stats(access: Reader, request: Request) -> DeckStatsList:
+    study = StudyClock(access.user.timezone, access.user.day_start_hour)
+    counted = await _service(request).all_counts(access.user.id, study)
+    return DeckStatsList(
+        items=[
+            DeckStatsItem(
+                deck_id=deck_id, new=counts.new, learning=counts.learning, review=counts.review
+            )
+            for deck_id, counts in counted
+        ]
+    )
 
 
 @router.get(
