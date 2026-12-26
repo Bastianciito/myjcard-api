@@ -1,11 +1,10 @@
 import traceback
 from types import TracebackType
 
-from app.infra.observability.quoted_data import chain, quotes_data, summary
+from app.infra.observability.quoted_data import chain, message_of, quotes_data, summary
 from app.infra.observability.sensitive_names import REDACTED
 
 DETAIL_LABEL = "DETAIL:  "
-UNPRINTABLE = "<unprintable>"
 
 
 def _without_postgres_details(text: str, error: BaseException) -> str:
@@ -16,15 +15,8 @@ def _without_postgres_details(text: str, error: BaseException) -> str:
     return text
 
 
-def _message(error: BaseException) -> str:
-    try:
-        return str(error)
-    except Exception:  # noqa: BLE001
-        return UNPRINTABLE
-
-
 def exception_message(error: BaseException) -> str:
-    message = summary(error) if quotes_data(error) else _message(error)
+    message = summary(error) if quotes_data(error) else message_of(error)
     return _without_postgres_details(f"{type(error).__name__}: {message}", error)
 
 

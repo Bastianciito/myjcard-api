@@ -86,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
     app.state.login_memory = LoginMemory()
+    app.state.template_checks = set()
     app.state.clock = utc_now
     app.add_middleware(
         RequestContextMiddleware,

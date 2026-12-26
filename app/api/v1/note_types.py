@@ -127,7 +127,7 @@ class NoteTypeList(BaseModel):
 
 
 def _service(request: Request) -> NoteTypeService:
-    return NoteTypeService(request.app.state.session_factory)
+    return NoteTypeService(request.app.state.session_factory, request.app.state.template_checks)
 
 
 def _detail(note_type: NoteType) -> NoteTypeDetail:

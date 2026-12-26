@@ -10,6 +10,7 @@ from app.domain.card_html import (
     CardAudio,
     ClozeField,
     Fragment,
+    HintAudio,
     write_cloze_field,
     write_html,
 )
@@ -20,6 +21,7 @@ from app.domain.templates import (
     CardTemplate,
     NoteCards,
     NoteFields,
+    Operation,
     RenderedCard,
     TemplateError,
     TemplateErrorCode,
@@ -936,3 +938,27 @@ def test_ac1_field_count_limit(extra: int) -> None:
 
 def test_ac1_limits_are_the_ones_of_the_spec() -> None:
     assert (MAX_SOURCE_CHARS, MAX_FIELDS) == (20_000, 50)
+
+
+def test_ac_wp107_the_time_of_showing_a_cloze_grows_in_proportion_to_the_field() -> None:
+    def shown(count: int) -> Callable[[], object]:
+        field = NoteFields({"T": "{{c1::a}} word " * count}).cloze("T")
+        return lambda: (field.show(1, is_revealed=False), field.show(1, is_revealed=True))
+
+    short, long = shown(100), shown(1_200)
+
+    assert used_time(long) < 3 * 12 * used_time(short) + 0.005
+
+
+def test_ac_wp107_the_audio_of_a_hint_is_one_group_shared_by_the_cards() -> None:
+    fields = NoteFields({"Front": "a", "Audio": f"[audio](media:{AUDIO})" * 200})
+    cards = NoteCards(CardTemplate.parse("{{Front}}{{hint:Audio}}", "x"), fields)
+
+    first, second = cards.render(), cards.render()
+
+    [group] = first.front_sounds
+    assert isinstance(group, HintAudio)
+    assert group.number == 1
+    assert group.sounds is fields.fragment(Operation.HTML, "Audio").audio
+    assert second.front_sounds[0] == group
+    assert first.audio_front == (CardAudio(AUDIO, hint=1),) * 200

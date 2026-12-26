@@ -1,7 +1,7 @@
-import unicodedata
 from collections.abc import Sequence
 
 from app.domain.markup import ClozeSeparator, Image, NewLine, Role, Ruby, Stars, Text, Token
+from app.domain.text_rules import to_nfc
 
 
 def _unmarked(token: Token) -> str:
@@ -32,4 +32,4 @@ def plain_text(tokens: Sequence[Token]) -> str:
 
 
 def text_for_checksum(source: str) -> str:
-    return unicodedata.normalize("NFC", source).strip()
+    return to_nfc(source).strip()

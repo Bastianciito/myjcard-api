@@ -37,9 +37,34 @@ class CardAudio:
 
 
 @dataclass(frozen=True)
+class HintAudio:
+    number: int
+    sounds: tuple["Sound", ...]
+
+
+type Sound = CardAudio | HintAudio
+
+
+def flatten(sounds: Iterable[Sound], hint: int | None = None) -> Iterator[CardAudio]:
+    for sound in sounds:
+        if isinstance(sound, HintAudio):
+            yield from flatten(sound.sounds, sound.number)
+        elif hint is None:
+            yield sound
+        else:
+            yield replace(sound, hint=hint)
+
+
+def _size_of(sound: Sound) -> int:
+    if isinstance(sound, HintAudio):
+        return sum(map(_size_of, sound.sounds))
+    return len(sound.media_id)
+
+
+@dataclass(frozen=True)
 class Fragment:
     html: str = ""
-    audio: tuple[CardAudio, ...] = ()
+    audio: tuple[Sound, ...] = ()
     is_empty: bool = True
 
 
@@ -69,7 +94,7 @@ class ClozeField:
 
     def _hidden(self, spans: Sequence[ClozeSpan]) -> Fragment:
         pieces: list[str] = []
-        audio: list[CardAudio] = []
+        audio: list[Sound] = []
         shown = TextPosition(token=-1, html=0, audio=0)
         for span in spans:
             if span.start.token < shown.token:
@@ -118,7 +143,7 @@ class _HtmlWriter:
     tokens: Sequence[Token]
     slots: Iterator[Fragment]
     pieces: list[str] = field(default_factory=list)
-    audio: list[CardAudio] = field(default_factory=list)
+    audio: list[Sound] = field(default_factory=list)
     containers: list[_Container] = field(default_factory=lambda: [_Container()])
     opened: list[tuple[ClozeOpen, TextPosition]] = field(default_factory=list)
     clozes: list[tuple[int, ClozeSpan]] = field(default_factory=list)
@@ -210,8 +235,8 @@ class _HtmlWriter:
         if self.containers.pop().in_list:
             self._tag("</li></ul>")
 
-    def _add_audio(self, audio: tuple[CardAudio, ...]) -> None:
-        self.audio_size += sum(len(item.media_id) for item in audio)
+    def _add_audio(self, audio: tuple[Sound, ...]) -> None:
+        self.audio_size += sum(map(_size_of, audio))
         self._check_size()
         self.audio += audio
         self.is_empty = self.is_empty and not audio

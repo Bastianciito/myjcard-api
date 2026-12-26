@@ -18,7 +18,13 @@ from structlog.typing import EventDict, Processor, WrappedLogger
 
 from app.domain.principal import Principal
 from app.infra.observability.exceptions import exception_message, render_exception
-from app.infra.observability.quoted_data import MAX_REPORTED_ERRORS, chain, quotes_data
+from app.infra.observability.quoted_data import (
+    MAX_REPORTED_ERRORS,
+    chain,
+    hide_messages_of,
+    ordinary_messages_hidden,
+    quotes_data,
+)
 from app.infra.observability.redaction import redact
 
 TOP_LEVEL_KEYS = ("trace_id", "span_id", "request_id", "principal", "http")
@@ -260,7 +266,12 @@ def configure_logging(config: LogConfig, stream: IO[str] | None = None) -> None:
 def bind_request(request_id: str, principal: Principal | None = None) -> Iterator[RequestLog]:
     request = RequestLog(request_id, principal)
     token = _current_request.set(request)
+    hidden = ordinary_messages_hidden.set(True)
     try:
         yield request
+    except BaseException as error:
+        hide_messages_of(error)
+        raise
     finally:
+        ordinary_messages_hidden.reset(hidden)
         _current_request.reset(token)
