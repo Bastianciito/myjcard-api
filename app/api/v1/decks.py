@@ -98,7 +98,8 @@ def _path(name: str) -> tuple[str, ...]:
     description=(
         "`name` is a full name such as `A::B`, without looking at case; with it the answer has "
         "the deck or no item. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, "
-        "403 `insufficient_scope`, 422 `validation_error`, `invalid_cursor` or "
+        "403 `insufficient_scope` or `origin_rejected`, 422 `validation_error`, `invalid_cursor` "
+        "or "
         "`invalid_deck_name`."
     ),
     responses=resource_responses(400, 401, 403, 422),
@@ -146,7 +147,8 @@ async def create_deck(
     description=(
         "All the decks in one answer, without pages, each with the numbers of "
         "`/decks/{deck_id}/stats`. "
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`."
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or "
+        "`origin_rejected`."
     ),
     responses=resource_responses(400, 401, 403),
 )
@@ -167,7 +169,8 @@ async def list_deck_stats(access: Reader, request: Request) -> DeckStatsList:
     "/{deck_id}",
     summary="One deck",
     description=(
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or "
+        "`origin_rejected`, "
         "404 `deck_not_found`, 422 `validation_error`."
     ),
     responses=resource_responses(400, 401, 403, 404, 422, etag_on=200),
@@ -186,7 +189,8 @@ async def get_deck(
     description=(
         "`new` and `review` respect the daily limits of the deck, its subdecks and its parents; "
         "`learning` counts also the cards due in the next 20 minutes. "
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or "
+        "`origin_rejected`, "
         "404 `deck_not_found`, 422 `validation_error`."
     ),
     responses=resource_responses(400, 401, 403, 404, 422),
