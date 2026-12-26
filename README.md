@@ -45,7 +45,7 @@ There is one user. These commands of `myjcard-jobs` ask for everything in the te
 | `just jobs create-user` | Creates the user with the default preset and the five starting note types; fails if there is one. The time zone is a current name of `zone.tab`, such as `America/Santiago` |
 | `just jobs set-password` | Changes the password and closes every session |
 | `just jobs purge-sessions` | Deletes ended sessions and old entries of the access log; needs no terminal |
-| `just jobs seed-dev` | Only with `MYJCARD_ENV=local`: creates `dev@localhost` with `MYJCARD_SEED_PASSWORD`, or uses the user that exists (then no password is needed), and the deck `Ejemplo::Japonés`; if the deck is there, it changes nothing |
+| `just jobs seed-dev` | Only with `MYJCARD_ENV=local`: creates `dev@localhost` with `MYJCARD_SEED_PASSWORD`, or uses the user that exists (then no password is needed), and the deck `Ejemplo::Japonés` with a few notes without images or audio; if that deck has cards, it changes nothing |
 
 In production: `docker compose exec api myjcard-jobs create-user`.
 

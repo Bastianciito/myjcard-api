@@ -77,5 +77,14 @@ class Cards:
         )
         return int((await self._session.scalars(query)).one())
 
+    async def any_in(self, deck_id: UUID) -> bool:
+        query = (
+            select(CardRow.id)
+            .join(NoteRow, NoteRow.id == CardRow.note_id)
+            .where(CardRow.deck_id == deck_id, NoteRow.user_id == self._user_id)
+            .limit(1)
+        )
+        return await self._session.scalar(query) is not None
+
     async def add(self, rows: list[dict[str, object]]) -> None:
         await self._session.execute(insert(CardRow), rows)

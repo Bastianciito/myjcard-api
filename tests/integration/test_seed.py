@@ -2,6 +2,7 @@ import asyncio
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 import pytest
@@ -11,6 +12,7 @@ from app.services import accounts
 from app.services import seed as seed_service
 from app.services.clock import utc_now
 from app.services.decks import Deck, DeckService
+from app.services.notes import NoteService
 from app.services.seed import Seeder, SeedError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -234,3 +236,72 @@ async def test_ac_wp106_seed_dev_adds_no_note_type_over_the_limit(
 
     async with session_factory() as session:
         assert await session.scalar(text("SELECT count(*) FROM app.note_types")) == 100
+
+
+SEEDED_NOTES = (
+    "SELECT d.name::text, t.name::text, n.sort_field, count(c.id) FROM app.notes n "
+    "JOIN app.note_types t ON t.id = n.note_type_id JOIN app.cards c ON c.note_id = n.id "
+    "JOIN app.decks d ON d.id = c.deck_id GROUP BY d.name, t.name, n.id ORDER BY n.id"
+)
+
+
+def test_ac_wp107_seed_dev_adds_its_notes_without_media_once(
+    environment: dict[str, str], migrated_database: DatabaseServer, tmp_path: Path
+) -> None:
+    first = seed(environment, tmp_path)
+    second = seed(environment, tmp_path)
+
+    assert (first.returncode, second.returncode) == (0, 0), first.stderr + second.stderr
+    assert second.stdout == "there is already a seed: nothing changed\n"
+    notes = rows(migrated_database, SEEDED_NOTES)
+    assert [(deck, note_type, cards) for deck, note_type, _, cards in notes] == [
+        ("Japonés", "Básica", 1),
+        ("Japonés", "Básica + inversa", 2),
+        ("Japonés", "Básica + inversa opcional", 1),
+        ("Japonés", "Cloze", 2),
+    ]
+    stored = str(rows(migrated_database, "SELECT fields FROM app.notes"))
+    assert "media:" not in stored
+
+
+@pytest.mark.anyio
+async def test_ac_wp107_a_seed_without_notes_gets_them_and_skips_the_ones_that_are_there(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeder = Seeder(session_factory, utc_now)
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    create = NoteService.create
+    made: list[int] = []
+
+    async def only_two(*arguments: Any) -> Any:
+        if len(made) == 2:
+            raise ConnectionError
+        made.append(1)
+        return await create(*arguments)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(NoteService, "create", only_two)
+        with pytest.raises(ConnectionError):
+            await seeder.run(None)
+    async with session_factory.begin() as session:
+        await session.execute(text("DELETE FROM app.cards"))
+
+    assert await seeder.run(None) is True
+    assert await seeder.run(None) is False
+    async with session_factory() as session:
+        counted = await session.scalar(text("SELECT count(*) FROM app.notes"))
+    assert counted == 4
+
+
+@pytest.mark.anyio
+async def test_ac_wp107_a_seed_whose_note_type_changed_says_so(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    async with session_factory.begin() as session:
+        await session.execute(
+            text("UPDATE app.note_type_fields SET name = 'Front' WHERE name = 'Anverso'")
+        )
+
+    with pytest.raises(SeedError, match="Básica"):
+        await Seeder(session_factory, utc_now).run(None)
