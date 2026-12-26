@@ -925,8 +925,8 @@
           "learning_steps": {
             "description": "Seconds.",
             "items": {
-              "maximum": 31536000.0,
-              "minimum": 1.0,
+              "maximum": 31536000,
+              "minimum": 1,
               "type": "integer"
             },
             "maxItems": 10,
@@ -939,15 +939,15 @@
           },
           "leech_threshold": {
             "default": 8,
-            "maximum": 9999.0,
-            "minimum": 1.0,
+            "maximum": 9999,
+            "minimum": 1,
             "title": "Leech Threshold",
             "type": "integer"
           },
           "maximum_interval": {
             "default": 36500,
-            "maximum": 36500.0,
-            "minimum": 1.0,
+            "maximum": 36500,
+            "minimum": 1,
             "title": "Maximum Interval",
             "type": "integer"
           },
@@ -957,8 +957,8 @@
           },
           "new_per_day": {
             "default": 20,
-            "maximum": 9999.0,
-            "minimum": 0.0,
+            "maximum": 9999,
+            "minimum": 0,
             "title": "New Per Day",
             "type": "integer"
           },
@@ -969,8 +969,8 @@
           "relearning_steps": {
             "description": "Seconds.",
             "items": {
-              "maximum": 31536000.0,
-              "minimum": 1.0,
+              "maximum": 31536000,
+              "minimum": 1,
               "type": "integer"
             },
             "maxItems": 10,
@@ -979,8 +979,8 @@
           },
           "reviews_per_day": {
             "default": 200,
-            "maximum": 9999.0,
-            "minimum": 0.0,
+            "maximum": 9999,
+            "minimum": 0,
             "title": "Reviews Per Day",
             "type": "integer"
           }
