@@ -36,7 +36,7 @@ async def stats(api: Api, deck: dict[str, Any]) -> dict[str, int]:
 
 async def position(api: Api, card: dict[str, Any]) -> object:
     rows = await api.site.rows("SELECT id::text, new_position FROM app.cards")
-    return dict((str(identifier), place) for identifier, place in rows)[card["id"]]
+    return {str(identifier): place for identifier, place in rows}[card["id"]]
 
 
 async def test_ac_wp107_a_card_is_suspended_and_brought_back(api: Api) -> None:
@@ -100,10 +100,8 @@ async def test_ac_wp107_a_reset_card_is_new_at_the_end_of_its_deck(api: Api) -> 
     assert [reset[name] for name in STUDIED_FIELDS] == ["new", 0, 0, 0]
     assert (reset["due"], reset["last_review"], reset["suspended"]) == (None, None, True)
     assert await position(api, card) == 3
-    [(memory,)] = await api.site.rows(
-        f"SELECT num_nulls(stability, difficulty, step) FROM app.cards WHERE id = '{card['id']}'"
-    )
-    assert memory == 3
+    cleared = "SELECT num_nulls(stability, difficulty, step) FROM app.cards WHERE reps = 0"
+    assert await api.site.rows(cleared) == [(3,), (3,)]
 
 
 async def test_ac_wp107_a_change_of_a_card_leaves_its_note_as_it_was(api: Api) -> None:
