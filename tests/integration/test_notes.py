@@ -701,3 +701,45 @@ async def test_ac_wp107_a_changed_note_is_rendered_and_its_tags_cleaned_off_the_
     assert response.status_code == 200
     assert len(threads) == 2
     assert threading.get_ident() not in threads
+
+
+NEW_FRONT = (
+    "UPDATE app.note_type_templates SET front = '{{#Reverso}}{{Anverso}}{{/Reverso}}' "
+    "WHERE note_type_id = (SELECT id FROM app.note_types WHERE name = 'Básica')"
+)
+NEW_VERSION = "UPDATE app.note_types SET version = version + 1 WHERE name = 'Básica'"
+
+
+async def test_ac_wp107_a_type_changed_while_a_new_note_waits_for_it_is_checked_again(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+
+    async with api.site.app.state.session_factory() as holder:
+        await holder.execute(text(LOCKED_TYPE))
+        await holder.execute(text(NEW_FRONT))
+        await holder.execute(text(NEW_VERSION))
+        async with asyncio.timeout(30):
+            task = asyncio.ensure_future(api.post(notes_of(deck), basic("a", "")))
+            while await waiting(api) == 0:
+                assert not task.done(), task.result().text
+        await holder.commit()
+
+    assert problem(await task) == (422, "note_without_cards")
+    assert await stored(api) == (0, 0)
+
+
+async def test_ac_wp107_a_card_added_as_the_first_one_is_deleted_goes_to_its_deck(
+    api: Api,
+) -> None:
+    one, two = await api.deck("one"), await api.deck("two")
+    note = await create(api, one, cloze("{{c1::a}} {{c2::b}}"))
+    await api.patch(card_path(note["cards"][1]), {"deck_id": two["id"]})
+
+    response = await api.patch(
+        note_path(note), {"fields": {"Texto": "{{c2::b}} {{c3::c}}"}, "delete_cards": True}
+    )
+
+    cards = response.json()["cards"]
+    assert [(card["ord"], card["deck_id"]) for card in cards] == [(2, two["id"]), (3, one["id"])]
