@@ -13,7 +13,13 @@ from fastapi.routing import APIRoute, iter_route_contexts
 from pydantic import BaseModel
 from starlette.routing import BaseRoute
 
-RESOURCES = ("/api/v1/decks", "/api/v1/presets", "/api/v1/note-types")
+RESOURCES = (
+    "/api/v1/decks",
+    "/api/v1/presets",
+    "/api/v1/note-types",
+    "/api/v1/notes",
+    "/api/v1/cards",
+)
 SCOPES = {
     ("GET", "/api/v1/decks"): Scope.DECKS_READ,
     ("GET", "/api/v1/decks/stats"): Scope.DECKS_READ,
@@ -31,6 +37,12 @@ SCOPES = {
     ("POST", "/api/v1/note-types"): Scope.NOTES_WRITE,
     ("PATCH", "/api/v1/note-types/{note_type_id}"): Scope.NOTES_WRITE,
     ("DELETE", "/api/v1/note-types/{note_type_id}"): Scope.NOTES_WRITE,
+    ("POST", "/api/v1/decks/{deck_id}/notes"): Scope.NOTES_WRITE,
+    ("GET", "/api/v1/notes"): Scope.NOTES_READ,
+    ("GET", "/api/v1/notes/{note_id}"): Scope.NOTES_READ,
+    ("PATCH", "/api/v1/notes/{note_id}"): Scope.NOTES_WRITE,
+    ("DELETE", "/api/v1/notes/{note_id}"): Scope.NOTES_WRITE,
+    ("PATCH", "/api/v1/cards/{card_id}"): Scope.NOTES_WRITE,
 }
 
 

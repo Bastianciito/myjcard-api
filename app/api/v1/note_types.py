@@ -214,14 +214,15 @@ async def get_note_type(
     summary="Change a note type",
     description=(
         "Only what is sent changes; `kind` never does. With notes, fields and templates keep "
-        "their number and order, so every one is sent with its `id`. "
+        "their number and order, so every one is sent with its `id`. A changed template is tried "
+        "with every note, and one check runs at a time. "
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
         "`origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or "
         "`template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, "
         "`duplicates_exist` or `conflict`, 412 `precondition_failed`, "
         "413 `content_too_large`, 422 as when "
         "creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` "
-        "and `too_many_cards`."
+        "`too_many_cards` and `note_type_too_large`, when checking the notes takes over 60 s."
     ),
     responses=resource_responses(400, 401, 403, 404, 409, 412, 413, 422, etag_on=200),
 )
