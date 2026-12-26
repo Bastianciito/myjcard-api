@@ -10,7 +10,7 @@ from app.domain.note_tags import clean_tag
 from app.domain.note_type_rules import MAX_NOTE_CARDS, TemplateSource, too_many_cards
 from app.domain.refusals import FieldIssue, Refusal, invalid
 from app.domain.starting_content import NoteKind
-from app.domain.templates import CardTemplate, NoteCards, NoteFields
+from app.domain.templates import CardTemplate, NoteCards, NoteFields, TemplateError
 from app.domain.text_rules import to_nfc
 
 MAX_NOTE_TAGS = 50
@@ -82,6 +82,11 @@ def clean_tags(sent: Sequence[str]) -> list[str]:
     return list(tags)
 
 
+def _refused_template(error: TemplateError) -> Refusal:
+    issue = FieldIssue(("body",), f"error at character {error.position}", error.code.value)
+    return invalid(error.code.value, "A template of the note type is not valid.", [issue])
+
+
 def _numbers(kind: NoteKind, cards: NoteCards) -> tuple[int, ...]:
     return cards.cloze_numbers() if kind is NoteKind.CLOZE else (0,)
 
@@ -104,6 +109,8 @@ def plan_cards(
             for number in numbers
             if sides[template_id].render(number or None).exists
         ]
+    except TemplateError as error:
+        raise _refused_template(error) from None
     except CardLimitError as error:
         if error.code is CardLimitCode.FIELD_TOO_LONG and error.field is not None:
             raise _refused_field(error.field, error.code.value, "the field is too long") from None

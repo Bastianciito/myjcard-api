@@ -218,7 +218,7 @@ async def write_note(session: AsyncSession, user_id: UUID, deck_id: UUID, new: N
     note_type = await _type_of_new(note_types, new.note_type)
     schema = await _schema(note_types, note_type)
     values = read_fields(list(schema.names.values()), new.fields, complete=True)
-    tags = clean_tags(new.tags)
+    tags = await asyncio.to_thread(clean_tags, new.tags)
     plan = await asyncio.to_thread(plan_cards, schema.kind, schema.templates, values)
     content = await asyncio.to_thread(_content, schema, values)
     row = await Notes(session, user_id).add(
@@ -344,7 +344,7 @@ class NoteService:
         if changes.fields is not None:
             await _change_fields(session, user_id, row, schema, changes.fields)
         if changes.tags is not None:
-            row.tags = clean_tags(changes.tags)
+            row.tags = await asyncio.to_thread(clean_tags, changes.tags)
         row.version += 1
         row.updated_at = func.clock_timestamp()
         await session.flush()

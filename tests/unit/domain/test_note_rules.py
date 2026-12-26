@@ -3,6 +3,8 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 
 import pytest
+from app.domain import templates as templates_module
+from app.domain.markup import Token, parse_markup
 from app.domain.note_rules import (
     CardPlan,
     checksum,
@@ -245,3 +247,30 @@ def test_ac_wp107_a_plan_names_the_template_and_the_number() -> None:
     assert plan_cards(NoteKind.STANDARD, templates, {"Anverso": "a", "Reverso": ""}) == [
         CardPlan(next(iter(templates)), 0)
     ]
+
+
+def test_ac_wp107_a_template_error_names_its_code_and_position() -> None:
+    templates = {uuid4(): TemplateSource("ab {{Nothing}}", "x")}
+
+    refusal = refused(plan_cards, NoteKind.STANDARD, templates, {"Front": "a"})
+
+    assert refusal.code == "template_unknown_field"
+    [issue] = refusal.issues
+    assert issue.msg == "error at character 3"
+
+
+def test_ac_wp107_a_field_is_parsed_once_for_all_the_cards_of_a_note(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    parsed: list[str] = []
+
+    def counting(source: str, *, clozes: bool = False) -> list[Token]:
+        parsed.append(source)
+        return parse_markup(source, clozes=clozes)
+
+    monkeypatch.setattr(templates_module, "parse_markup", counting)
+
+    planned(CLOZE, {"Texto": "{{c1::a}} {{c2::b}} {{c3::c}}", "Extra": "extra"})
+
+    assert parsed.count("{{c1::a}} {{c2::b}} {{c3::c}}") == 1
+    assert parsed.count("extra") == 1

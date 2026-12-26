@@ -45,7 +45,9 @@ SESSION_ERRORS = "400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insuffic
 WRITE_ERRORS = SESSION_ERRORS + "`origin_rejected` or `csrf_invalid`, "
 CONTENT_ERRORS = (
     "`note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, "
-    "`too_many_tags`, `too_many_cards`, `card_too_large` or `note_without_cards`"
+    "`too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, "
+    "`template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, "
+    "`template_front_side_on_front` or `template_unknown_field`"
 )
 
 

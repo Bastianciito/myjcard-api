@@ -1,3 +1,4 @@
+import asyncio
 import io
 import json
 from typing import Any
@@ -270,3 +271,13 @@ async def test_ac_wp107_a_search_uses_the_type_of_the_note(api: Api) -> None:
 
     assert await found(api, "Tokio es") == ["Tokio es"]
     assert await found(api, "capital") == []
+
+
+async def test_ac_wp107_searching_media_in_marks_left_open_takes_little_time(api: Api) -> None:
+    deck = await api.deck("deck")
+    for number, value in enumerate(["\\" * 19_998 + "![", "![" * 10_000, "![\\]" * 5_000]):
+        await made(api, deck, f"open {number}", back=value)
+
+    async with asyncio.timeout(10):
+        assert await found(api, "has:image") == []
+        assert await found(api, "has:audio") == []

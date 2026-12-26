@@ -9,8 +9,9 @@ from uuid import UUID, uuid4
 import pytest
 from app.domain.note_rules import plan_cards
 from app.services import notes as note_service
+from sqlalchemy import text
 
-from tests.integration.api import NOTE_TYPES, Api, problem, statements, waits_for
+from tests.integration.api import NOTE_TYPES, Api, problem, statements, waiting, waits_for
 from tests.integration.notes import (
     BASIC,
     NOTES,
@@ -444,11 +445,28 @@ async def test_ac_wp107_a_new_note_reads_its_type_for_share_before_it_checks_it(
 
     monkeypatch.setattr(note_service, "plan_cards", plan)
 
-    was_waiting, response = await waits_for(api, LOCKED_TYPE, api.post(notes_of(deck), basic("a")))
-    beside, other = await waits_for(api, SHARED_TYPE, api.post(notes_of(deck), basic("b")))
+    async with api.site.app.state.session_factory() as holder:
+        await holder.execute(text(LOCKED_TYPE))
+        async with asyncio.timeout(30):
+            task = asyncio.ensure_future(api.post(notes_of(deck), basic("a")))
+            while await waiting(api) == 0:
+                assert not task.done(), task.result().text
+        checked_while_held = list(checked)
+        await holder.commit()
+    response = await task
 
-    assert (was_waiting, response.status_code) == (True, 201)
-    assert (beside, other.status_code) == (False, 201)
+    assert (checked_while_held, checked, response.status_code) == ([], ["checked"], 201)
+
+
+async def test_ac_wp107_new_notes_of_a_type_do_not_wait_for_each_other_to_read_it(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+
+    was_waiting, response = await waits_for(api, SHARED_TYPE, api.post(notes_of(deck), basic("b")))
+
+    assert (was_waiting, response.status_code) == (False, 201)
 
 
 async def test_ac_wp107_a_change_of_a_note_reads_its_type_for_share(shared_api: Api) -> None:
@@ -481,3 +499,15 @@ async def test_ac_wp107_notes_saved_at_once_take_their_own_places(shared_api: Ap
 
     rows = await api.site.rows("SELECT new_position FROM app.cards ORDER BY new_position")
     assert [row[0] for row in rows] == list(range(1, 9))
+
+
+@pytest.mark.parametrize(
+    "front", ["x" * 20_000, "猫" * 20_000, " ".join(f"w{number}" for number in range(3_200))]
+)
+async def test_ac_wp107_the_longest_first_field_is_saved_and_found(api: Api, front: str) -> None:
+    deck = await api.deck("deck")
+
+    note = await create(api, deck, basic(front))
+
+    listed = (await api.get(NOTES, q=front[-20:].strip())).json()["items"]
+    assert [item["id"] for item in listed] == [note["id"]]

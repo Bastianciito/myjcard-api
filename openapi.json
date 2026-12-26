@@ -2479,7 +2479,7 @@
     },
     "/api/v1/decks/{deck_id}/notes": {
       "post": {
-        "description": "A note whose first field repeats the one of another note of the same type is refused, unless the type allows duplicates. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found` or `note_type_not_found`, 409 `duplicate_note` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large` or `note_without_cards`.",
+        "description": "A note whose first field repeats the one of another note of the same type is refused, unless the type allows duplicates. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found` or `note_type_not_found`, 409 `duplicate_note` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "create_note_api_v1_decks__deck_id__notes_post",
         "parameters": [
           {
@@ -3521,7 +3521,7 @@
         ]
       },
       "patch": {
-        "description": "Cards that stay keep their study history and new ones go to the deck of the note. A change that would leave an existing card without front is refused. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large` or `note_without_cards`.",
+        "description": "Cards that stay keep their study history and new ones go to the deck of the note. A change that would leave an existing card without front is refused. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "change_note_api_v1_notes__note_id__patch",
         "parameters": [
           {
