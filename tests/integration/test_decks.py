@@ -523,3 +523,40 @@ async def test_ac_wp106_the_counters_of_every_deck_take_the_same_queries(
         assert len(await all_counts(api)) == 21
 
     assert len(one) == len(many) > 0
+
+
+async def test_ac_wp107_the_counters_of_every_deck_apply_the_limits_of_the_parents(
+    api: Api,
+) -> None:
+    tight = await api.created(
+        PRESETS, {"name": "tight", "options": {"new_per_day": 1, "reviews_per_day": 1}}
+    )
+    top = await api.created(DECKS, {"name": "top", "preset_id": tight["id"]})
+    wide = await api.created(PRESETS, {"name": "wide"})
+    below = await api.created(
+        DECKS, {"name": "below", "parent_id": top["id"], "preset_id": wide["id"]}
+    )
+    note_type = await api.note_type("Básica")
+    template = note_type["templates"][0]["id"]
+    now: datetime = api.site.clock.now
+    for number in range(6):
+        note_id = await api.add_note(note_type, ["front", "back"], checksum=str(number))
+        studied: dict[str, object] = {
+            "state": 2,
+            "due": now,
+            "last_review": now - timedelta(days=2),
+        }
+        await api.add_card(note_id, below, template, **(studied if number % 2 else {}))
+
+    items = (await api.get(f"{DECKS}/stats")).json()["items"]
+
+    counted = {item["deck_id"]: (item["new"], item["review"]) for item in items}
+    assert counted == {top["id"]: (1, 1), below["id"]: (1, 1)}
+
+
+async def test_ac_wp107_text_after_the_quote_of_if_match_is_not_the_version(api: Api) -> None:
+    deck = await api.deck("deck")
+
+    for tag in ('"1"x', '"1" x', '"1-gzip"x', '"1"-gzip'):
+        response = await api.patch(f"{DECKS}/{deck['id']}", {"name": "y"}, version=tag)
+        assert problem(response) == (412, "precondition_failed"), tag

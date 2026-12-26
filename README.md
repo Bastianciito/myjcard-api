@@ -56,7 +56,7 @@ In production: `docker compose exec api myjcard-jobs create-user`.
 - `GET /note-types` gives the fields of each type; templates and CSS come with `GET /note-types/{id}`.
 - A user has at most 1,000 decks, 100 note types and 100 presets, the starting ones included.
 - A `PATCH` needs `If-Match` with the `ETag` of the resource, which is its `version` in quotes (also with the `-gzip` or `-zstd` that the proxy adds when it compresses), or `*`; another value gives 412 and none 422. It changes only what is sent.
-- A change that reads and writes several rows locks first: decks, new presets and new note types lock the row of the user; changes of a preset or note type lock their own row. A change waits at most 5 s for another one and then gives 409 `conflict`. The database keeps the rest: `services/refusing.py` turns its refusals into 409 or 422.
+- A change that reads and writes several rows locks first: decks, new presets and new note types lock the row of the user; changes of a preset or note type lock their own row. Each step that waits for a lock waits at most 5 s and then gives 409 `conflict`, so a change with two such steps can wait up to 10 s. The database keeps the rest: `services/refusing.py` turns its refusals into 409 or 422.
 
 ## Recipes
 

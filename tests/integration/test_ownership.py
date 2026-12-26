@@ -15,6 +15,7 @@ from sqlalchemy import text
 from tests.integration.accounts import planted_hash
 from tests.integration.api import DECKS, NOTE_TYPES, PRESETS, Api, problem, signed_in
 from tests.integration.conftest import DatabaseServer, rolled_back_sessions
+from tests.integration.notes import CARDS, NOTES
 
 pytestmark = pytest.mark.anyio
 
@@ -172,3 +173,70 @@ async def test_ac_wp106_the_counters_of_every_deck_hold_no_deck_of_another_user(
     items = (await api.get(f"{DECKS}/stats")).json()["items"]
 
     assert [item["deck_id"] for item in items] == [mine["id"]]
+
+
+async def their_note(strangers: Strangers) -> tuple[str, str]:
+    note, card = uuid4(), uuid4()
+    await strangers.api.site.change(
+        "INSERT INTO app.notes (id, user_id, note_type_id, allow_duplicates, fields, sort_field, "
+        "checksum) SELECT :id, t.user_id, t.id, false, '{}', 'Theirs', "
+        "sha256(convert_to('a', 'UTF8')) FROM app.note_types t WHERE t.id = :note_type",
+        id=note,
+        note_type=UUID(strangers.note_type),
+    )
+    await strangers.api.site.change(
+        "INSERT INTO app.cards (id, note_id, deck_id, template_id, new_position) "
+        "VALUES (:id, :note, :deck, :template, 1)",
+        id=card,
+        note=note,
+        deck=UUID(strangers.deck),
+        template=UUID(strangers.template),
+    )
+    return str(note), str(card)
+
+
+THEIR_STUDY = (
+    "SELECT n.version, n.sort_field, c.version, c.suspended, c.deck_id::text FROM app.notes n "
+    "JOIN app.cards c ON c.note_id = n.id WHERE n.sort_field = 'Theirs'"
+)
+
+
+async def test_ac_wp107_the_note_or_card_of_another_user_answers_like_one_that_does_not_exist(
+    strangers: Strangers,
+) -> None:
+    api = strangers.api
+    note, card = await their_note(strangers)
+    mine = await api.deck("Mine")
+    body = {"note_type": "Básica", "fields": {"Anverso": "a", "Reverso": "b"}}
+    my_note = await api.created(f"{DECKS}/{mine['id']}/notes", body)
+    my_card = my_note["cards"][0]["id"]
+    before = await api.site.rows(THEIR_STUDY)
+
+    def requests(deck: str, note_type: str, note: str, card: str) -> list[Any]:
+        return [
+            lambda: api.get(f"{NOTES}/{note}"),
+            lambda: api.patch(f"{NOTES}/{note}", {"tags": ["x"]}),
+            lambda: api.delete(f"{NOTES}/{note}"),
+            lambda: api.patch(f"{CARDS}/{card}", {"suspended": True}),
+            lambda: api.patch(f"{CARDS}/{my_card}", {"deck_id": deck}),
+            lambda: api.post(f"{DECKS}/{deck}/notes", body),
+            lambda: api.post(f"{DECKS}/{mine['id']}/notes", body | {"note_type": note_type}),
+        ]
+
+    known = requests(strangers.deck, strangers.note_type, note, card)
+    unknown = requests(*(str(uuid4()) for _ in range(4)))
+
+    for theirs_, missing in zip(known, unknown, strict=True):
+        response = await theirs_()
+        assert response.status_code == 404
+        assert answer(response) == answer(await missing())
+    assert await api.site.rows(THEIR_STUDY) == before
+
+
+async def test_ac_wp107_a_search_shows_nothing_of_another_user(strangers: Strangers) -> None:
+    api = strangers.api
+    await their_note(strangers)
+
+    for query in ("", "Theirs", "deck:Theirs", "is:new", "note:Básica", "-is:due"):
+        response = await api.get(NOTES, q=query)
+        assert response.json()["items"] == [], query
