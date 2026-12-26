@@ -31,10 +31,12 @@ async def add_starting_content(session: AsyncSession, user_id: UUID) -> None:
         )
     )
     for note_type in STARTING_NOTE_TYPES:
-        await _add_note_type(session, user_id, note_type)
+        await add_starting_note_type(session, user_id, note_type)
 
 
-async def _add_note_type(session: AsyncSession, user_id: UUID, note_type: StartingNoteType) -> None:
+async def add_starting_note_type(
+    session: AsyncSession, user_id: UUID, note_type: StartingNoteType
+) -> None:
     note_type_id = await session.scalar(
         insert(NoteTypeRow)
         .values(user_id=user_id, name=note_type.name, kind=note_type.kind.value)

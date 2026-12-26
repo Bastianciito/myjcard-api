@@ -9,11 +9,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import SettingsError, load_job_settings
 from app.domain.auth.passwords import PasswordPolicyError, check_new_password
 from app.domain.auth.usernames import UsernameError, check_new_username
+from app.domain.refusals import Refusal
 from app.infra.db.engine import create_job_engine
 from app.infra.db.session import create_session_factory
 from app.infra.observability.logging import LogConfig, configure_logging
 from app.services import accounts
 from app.services.clock import utc_now
+from app.services.seed import Seeder, SeedError
 from app.version import SERVICE_NAME, SERVICE_VERSION
 
 type Sessions = async_sessionmaker[AsyncSession]
@@ -22,8 +24,10 @@ EXPECTED_ERRORS = (
     SettingsError,
     accounts.AccountError,
     accounts.TimeZoneError,
+    SeedError,
     PasswordPolicyError,
     UsernameError,
+    Refusal,
 )
 
 app = typer.Typer(
@@ -120,5 +124,19 @@ def set_password() -> None:
 def purge_sessions() -> None:
     def command() -> None:
         _run(lambda open_: accounts.purge_expired(open_, utc_now))
+
+    _guarded(command)
+
+
+@app.command("seed-dev", help="Make the development user and an example deck. Only in local.")
+def seed_dev() -> None:
+    def command() -> None:
+        settings = load_job_settings()
+        if settings.env != "local":
+            raise SeedError("seed-dev only runs with MYJCARD_ENV=local")
+        secret = settings.seed_password
+        password = None if secret is None else secret.get_secret_value()
+        created = _run(lambda open_: Seeder(open_, utc_now).run(password))
+        typer.echo("seed created" if created else "there is already a seed: nothing changed")
 
     _guarded(command)

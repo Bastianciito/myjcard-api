@@ -4,7 +4,8 @@ from sqlalchemy.pool import NullPool
 POOL_SIZE = 10
 MAX_OVERFLOW = 5
 CONNECT_TIMEOUT_SECONDS = 5
-LOCK_TIMEOUT_STATEMENT = "SET LOCAL lock_timeout = '5s'"
+LOCK_TIMEOUT = "5s"
+LOCK_TIMEOUT_STATEMENT = f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"
 
 
 def create_app_engine(url: str) -> AsyncEngine:
@@ -14,7 +15,10 @@ def create_app_engine(url: str) -> AsyncEngine:
         max_overflow=MAX_OVERFLOW,
         pool_pre_ping=True,
         hide_parameters=True,
-        connect_args={"timeout": CONNECT_TIMEOUT_SECONDS},
+        connect_args={
+            "timeout": CONNECT_TIMEOUT_SECONDS,
+            "server_settings": {"lock_timeout": LOCK_TIMEOUT},
+        },
     )
 
 

@@ -1,4 +1,5 @@
 import gc
+import io
 import os
 import secrets
 import time
@@ -21,6 +22,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 from testcontainers.core.config import testcontainers_config
 from testcontainers.core.container import DockerContainer
+
+from tests.integration.accounts import delete_accounts
+from tests.integration.api import Api, signed_in
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 IMAGE_VARIABLE = "MYJCARD_TEST_DB_IMAGE"
@@ -180,3 +184,24 @@ def database_app(
     app = main.create_app(settings.model_copy(update={"database_url": url}))
     app.state.session_factory = session_factory
     return app
+
+
+@pytest.fixture
+async def api(log_stream: io.StringIO, database_app: FastAPI) -> AsyncIterator[Api]:
+    async with signed_in(database_app) as signed:
+        yield signed
+
+
+@pytest.fixture
+async def shared_api(
+    settings: Settings, migrated_database: DatabaseServer, log_stream: io.StringIO
+) -> AsyncIterator[Api]:
+    url = type(settings.database_url)(migrated_database.url("myjcard_app"))
+    owner = migrated_database.url("myjcard_owner")
+    await delete_accounts(owner)
+    try:
+        app = main.create_app(settings.model_copy(update={"database_url": url}))
+        async with signed_in(app) as signed:
+            yield signed
+    finally:
+        await delete_accounts(owner)

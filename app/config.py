@@ -80,6 +80,7 @@ class JobSettings(BaseSettings):
     env: Environment
     database_url: SecretStr
     log_level: LogLevel = "info"
+    seed_password: SecretStr | None = None
 
     @field_validator("database_url")
     @classmethod

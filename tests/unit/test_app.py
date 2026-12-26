@@ -86,7 +86,7 @@ async def test_ac4_requests_are_logged_with_route_template_and_request_id(
 async def test_ac4_unmatched_paths_are_not_logged_verbatim(
     client: httpx.AsyncClient, log_stream: io.StringIO
 ) -> None:
-    await client.get("/api/v1/decks/0193f6c2-aaaa-7bbb-8ccc-1234567890ab?name=private")
+    await client.get("/api/v1/nothing/0193f6c2-aaaa-7bbb-8ccc-1234567890ab?name=private")
 
     [line] = requests_logged(log_stream)
     assert line["http"]["route"] is None
