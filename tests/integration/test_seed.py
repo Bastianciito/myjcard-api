@@ -12,7 +12,7 @@ from app.services import accounts
 from app.services import seed as seed_service
 from app.services.clock import utc_now
 from app.services.decks import Deck, DeckService
-from app.services.notes import NoteService
+from app.services.notes import store_note
 from app.services.seed import Seeder, SeedError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -265,26 +265,45 @@ def test_ac_wp107_seed_dev_adds_its_notes_without_media_once(
 
 
 @pytest.mark.anyio
-async def test_ac_wp107_a_seed_without_notes_gets_them_and_skips_the_ones_that_are_there(
+async def test_ac_wp107_a_seed_stopped_half_way_adds_no_note_and_the_next_adds_all(
     session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     seeder = Seeder(session_factory, utc_now)
     await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
-    create = NoteService.create
+    store = store_note
     made: list[int] = []
 
     async def only_two(*arguments: Any) -> Any:
         if len(made) == 2:
             raise ConnectionError
         made.append(1)
-        return await create(*arguments)
+        return await store(*arguments)
+
+    async def notes() -> int | None:
+        async with session_factory() as session:
+            counted: int | None = await session.scalar(text("SELECT count(*) FROM app.notes"))
+        return counted
 
     with monkeypatch.context() as patched:
-        patched.setattr(NoteService, "create", only_two)
+        patched.setattr(seed_service, "store_note", only_two)
         with pytest.raises(ConnectionError):
             await seeder.run(None)
+
+    assert await notes() == 0
+    assert await seeder.run(None) is True
+    assert await notes() == 4
+
+
+@pytest.mark.anyio
+async def test_ac_wp107_a_seed_skips_the_notes_that_are_there(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    seeder = Seeder(session_factory, utc_now)
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    await seeder.run(None)
     async with session_factory.begin() as session:
         await session.execute(text("DELETE FROM app.cards"))
+        await session.execute(text("DELETE FROM app.notes WHERE sort_field IN ('猫', '犬')"))
 
     assert await seeder.run(None) is True
     assert await seeder.run(None) is False

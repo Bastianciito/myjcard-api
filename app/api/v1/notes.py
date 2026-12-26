@@ -43,6 +43,7 @@ TAGS = (
 )
 SESSION_ERRORS = "400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
 WRITE_ERRORS = SESSION_ERRORS + "`origin_rejected` or `csrf_invalid`, "
+READ_ERRORS = SESSION_ERRORS + "`origin_rejected`, "
 CONTENT_ERRORS = (
     "`note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, "
     "`too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, "
@@ -67,6 +68,13 @@ class NoteUpdate(RequestModel):
     )
     tags: list[str] = Field(
         default_factory=list, description=f"{TAGS} All the tags; absent keeps them."
+    )
+    delete_cards: StrictBool = Field(
+        default=False,
+        description=(
+            "True deletes, with their review history, the cards that the change would leave "
+            "without front."
+        ),
     )
 
 
@@ -171,11 +179,14 @@ async def create_note(
         "A word is searched in the first field. `deck:A::B` includes subdecks, `tag:x` is the "
         "exact tag, `note:name` the note type; also `is:new`, `is:due`, `is:suspended`, "
         "`has:image`, `has:audio` and `prop:lapses>3` (`>`, `>=`, `<`, `<=`, `=`, `!=`). "
-        "A `-` in front negates a condition. Up to 500 characters and 20 conditions. "
-        f"Errors: {SESSION_ERRORS}422 `validation_error`, `invalid_cursor` or `invalid_search`, "
-        "whose `errors` give the position of the mistake."
+        "A `-` in front negates a condition. Up to 500 characters and 20 different conditions; a "
+        "repeated one counts once. A search takes at most 3 s, and two run at a time for one "
+        "user; the next one waits up to 3 s for its turn. "
+        f"Errors: {READ_ERRORS}409 `conflict`, 422 `validation_error`, `invalid_cursor`, "
+        "`invalid_search`, whose `errors` give the position of the mistake, or "
+        "`search_too_slow`."
     ),
-    responses=resource_responses(400, 401, 403, 422),
+    responses=resource_responses(400, 401, 403, 409, 422),
 )
 async def list_notes(
     access: Reader,
@@ -185,7 +196,12 @@ async def list_notes(
     limit: PageLimit = DEFAULT_PAGE,
 ) -> NoteList:
     found = await _notes(request).page(
-        access.user.id, q, after_of(cursor), limit + 1, _study(access)
+        access.user.id,
+        q,
+        after_of(cursor),
+        limit + 1,
+        _study(access),
+        request.app.state.search_turns,
     )
     items, next_cursor = page_of(found, limit)
     return NoteList(
@@ -197,7 +213,7 @@ async def list_notes(
 @router.get(
     "/notes/{note_id}",
     summary="One note with its cards",
-    description=f"Errors: {SESSION_ERRORS}404 `note_not_found`, 422 `validation_error`.",
+    description=f"Errors: {READ_ERRORS}404 `note_not_found`, 422 `validation_error`.",
     responses=resource_responses(400, 401, 403, 404, 422, etag_on=200),
 )
 async def get_note(
@@ -212,8 +228,9 @@ async def get_note(
     "/notes/{note_id}",
     summary="Change the fields or tags of a note",
     description=(
-        "Cards that stay keep their study history and new ones go to the deck of the note. "
-        "A change that would leave an existing card without front is refused. "
+        "Cards that stay keep their study history and new ones go to the deck of the first card. "
+        "A change that would leave existing cards without front is refused with one entry in "
+        "`errors` for each, unless `delete_cards` is true. "
         f"Errors: {WRITE_ERRORS}404 `note_not_found`, 409 `duplicate_note` or `conflict`, "
         "412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, "
         f"`edit_empties_card`, {CONTENT_ERRORS}."
@@ -236,6 +253,7 @@ async def change_note(  # noqa: PLR0913, PLR0917
         NoteChanges(
             fields=note.fields if "fields" in sent else None,
             tags=note.tags if "tags" in sent else None,
+            delete_cards=note.delete_cards,
         ),
     )
     response.headers["ETag"] = etag(changed.version)

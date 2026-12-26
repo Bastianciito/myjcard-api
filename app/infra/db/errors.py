@@ -1,6 +1,8 @@
 from sqlalchemy.exc import DBAPIError
 
 LOCK_NOT_AVAILABLE = "55P03"
+DEADLOCK_DETECTED = "40P01"
+QUERY_CANCELED = "57014"
 
 
 def violated_sqlstate(error: DBAPIError) -> str | None:
@@ -14,5 +16,9 @@ def violated_constraint(error: DBAPIError) -> str | None:
     return name if isinstance(name, str) else None
 
 
-def waited_too_long_for_a_lock(error: DBAPIError) -> bool:
-    return violated_sqlstate(error) == LOCK_NOT_AVAILABLE
+def lost_a_wait_for_a_lock(error: DBAPIError) -> bool:
+    return violated_sqlstate(error) in {LOCK_NOT_AVAILABLE, DEADLOCK_DETECTED}
+
+
+def was_canceled(error: DBAPIError) -> bool:
+    return violated_sqlstate(error) == QUERY_CANCELED

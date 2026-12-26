@@ -80,6 +80,8 @@ async def test_ac_wp107_a_moved_card_goes_to_the_end_of_its_new_deck(api: Api) -
 async def test_ac_wp107_a_moved_studied_card_keeps_its_history(api: Api) -> None:
     deck, other = await api.deck("deck"), await api.deck("other")
     card = await card_of(api, deck)
+    await card_of(api, other, "b")
+    await card_of(api, other, "c")
     await api.site.change(STUDY, id=UUID(card["id"]))
 
     moved = await changed(api, card, {"deck_id": other["id"]})
@@ -151,3 +153,94 @@ async def test_ac_wp107_a_card_takes_only_its_four_changes(
     response: httpx.Response = await api.patch(card_path(card), body)
 
     assert problem(response) == (422, "validation_error")
+
+
+async def suspended_cards(api: Api, deck: dict[str, Any]) -> list[dict[str, Any]]:
+    cards = [await card_of(api, deck, f"s{number}") for number in range(5)]
+    for card in cards:
+        await changed(api, card, {"suspended": True})
+    return cards
+
+
+async def test_ac_wp107_a_new_card_goes_after_the_suspended_new_cards(api: Api) -> None:
+    deck = await api.deck("deck")
+    cards = await suspended_cards(api, deck)
+
+    later = [await card_of(api, deck, "later 1"), await card_of(api, deck, "later 2")]
+
+    assert [await position(api, card) for card in [*cards, *later]] == list(range(1, 8))
+
+
+async def test_ac_wp107_a_moved_card_goes_after_the_suspended_new_cards(api: Api) -> None:
+    deck, other = await api.deck("deck"), await api.deck("other")
+    await suspended_cards(api, deck)
+    card = await card_of(api, other)
+
+    await changed(api, card, {"deck_id": deck["id"]})
+
+    assert await position(api, card) == 6
+
+
+async def test_ac_wp107_a_reset_card_goes_after_the_suspended_new_cards(api: Api) -> None:
+    deck = await api.deck("deck")
+    cards = await suspended_cards(api, deck)
+    await api.site.change(STUDY, id=UUID(cards[0]["id"]))
+
+    await changed(api, cards[0], {"reset": True})
+
+    assert await position(api, cards[0]) == 6
+
+
+async def test_ac_wp107_a_reset_card_is_not_buried_and_has_no_ease(api: Api) -> None:
+    deck = await api.deck("deck")
+    card = await card_of(api, deck)
+    await api.site.change(
+        "UPDATE app.cards SET state = 2, due = now(), last_review = now(), ease_factor = 2.5, "
+        "buried_until = date '2030-01-01'"
+    )
+
+    reset = await changed(api, card, {"reset": True})
+
+    assert reset["buried_until"] is None
+    assert await api.site.rows("SELECT ease_factor FROM app.cards") == [(None,)]
+
+
+async def test_ac_wp107_a_reset_and_a_move_sent_together_both_happen(api: Api) -> None:
+    deck, other = await api.deck("deck"), await api.deck("other")
+    card = await card_of(api, deck)
+    await card_of(api, other, "b")
+    await api.site.change(STUDY, id=UUID(card["id"]))
+
+    moved = await changed(api, card, {"deck_id": other["id"], "reset": True})
+
+    assert (moved["deck_id"], moved["state"]) == (other["id"], "new")
+    assert await position(api, card) == 2
+
+
+async def test_ac_wp107_the_answers_of_today_still_count_after_a_reset(api: Api) -> None:
+    deck = await api.created(
+        DECKS,
+        {
+            "name": "deck",
+            "preset_id": (
+                await api.created("/api/v1/presets", {"name": "one", "options": {"new_per_day": 1}})
+            )["id"],
+        },
+    )
+    card = await card_of(api, deck)
+    await card_of(api, deck, "b")
+    await api.site.change(STUDY, id=UUID(card["id"]))
+    await api.site.change(
+        "INSERT INTO app.review_logs (user_id, card_id, client_review_id, rating, state_before, "
+        "snapshot_before, reviewed_at, duration_ms) "
+        "VALUES (:user, :card, uuidv7(), 3, 0, '{}', :now, 1)",
+        user=await api.user_id(),
+        card=UUID(card["id"]),
+        now=api.site.clock.now,
+    )
+
+    await changed(api, card, {"reset": True})
+
+    assert (await stats(api, deck))["new"] == 0
+    [(logs,)] = await api.site.rows("SELECT count(*) FROM app.review_logs")
+    assert logs == 1

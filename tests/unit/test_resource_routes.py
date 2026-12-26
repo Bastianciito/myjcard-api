@@ -166,3 +166,11 @@ def test_ac_wp106_every_write_declares_the_conflict_of_a_lock_that_takes_too_lon
         schema = operation["responses"]["409"]["content"]["application/problem+json"]["schema"]
         assert schema == {"$ref": "#/components/schemas/Problem"}, route
         assert "`conflict`" in operation["description"], route
+
+
+def test_ac_wp107_the_codes_of_a_template_change_are_listed_one_by_one() -> None:
+    contract = json.loads(render_openapi())
+
+    description = contract["paths"]["/api/v1/note-types/{note_type_id}"]["patch"]["description"]
+
+    assert "`template_empties_card`, `too_many_cards`" in description

@@ -4,7 +4,7 @@ import pytest
 from app.domain.refusals import Refusal
 from app.services.clock import utc_now
 from app.services.decks import DeckService
-from app.services.notes import REFUSALS, NewNote, write_note
+from app.services.notes import REFUSALS, NewNote, prepare_note, store_note
 from app.services.refusing import refusing
 from fastapi import FastAPI
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -36,12 +36,13 @@ async def test_ac_wp107_a_duplicate_handled_by_a_service_does_not_mark_the_reque
         deck = await DeckService(app.state.session_factory, utc_now).named(user_id, ["deck"])
         assert deck is not None
         new = NewNote(note_type="Básica", fields={"Anverso": "a", "Reverso": "b"}, tags=[])
+        note = await prepare_note(app.state.session_factory, user_id, deck.id, new)
         async with app.state.session_factory.begin() as session:
             for _ in range(2):
                 try:
                     with refusing(REFUSALS):
                         async with session.begin_nested():
-                            await write_note(session, user_id, deck.id, new)
+                            await store_note(session, user_id, deck.id, note)
                 except Refusal as refusal:
                     skipped.append(refusal.code)
 

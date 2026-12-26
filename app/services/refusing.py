@@ -6,9 +6,10 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.domain.refusals import Refusal, conflict, invalid
 from app.infra.db.errors import (
+    lost_a_wait_for_a_lock,
     violated_constraint,
     violated_sqlstate,
-    waited_too_long_for_a_lock,
+    was_canceled,
 )
 
 CONFLICTING_SQLSTATES = frozenset({"23001", "23503", "23505"})
@@ -19,10 +20,15 @@ DatabaseFailure = DBAPIError
 logger = structlog.get_logger()
 
 
+def query_was_canceled(error: DBAPIError) -> bool:
+    return was_canceled(error)
+
+
 def lock_wait_refusal(error: Exception) -> Refusal | None:
-    if not isinstance(error, DBAPIError) or not waited_too_long_for_a_lock(error):
+    if not isinstance(error, DBAPIError) or not lost_a_wait_for_a_lock(error):
         return None
-    logger.info("db.lock_timeout")
+    state = violated_sqlstate(error)
+    logger.info("db.lock_not_taken", sqlstate=state)
     return conflict("conflict", "Another change is still running: try again.")
 
 

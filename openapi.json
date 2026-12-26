@@ -990,6 +990,12 @@
       "NoteUpdate": {
         "additionalProperties": false,
         "properties": {
+          "delete_cards": {
+            "default": false,
+            "description": "True deletes, with their review history, the cards that the change would leave without front.",
+            "title": "Delete Cards",
+            "type": "boolean"
+          },
           "fields": {
             "additionalProperties": {
               "type": "string"
@@ -1690,7 +1696,7 @@
     },
     "/api/v1/auth/me": {
       "get": {
-        "description": "`csrf_token` is null with a personal token. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`.",
+        "description": "`csrf_token` is null with a personal token. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `origin_rejected`.",
         "operationId": "me_api_v1_auth_me_get",
         "responses": {
           "200": {
@@ -1722,6 +1728,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
           }
         },
         "summary": "Current user, scopes and CSRF token",
@@ -1878,7 +1894,7 @@
     },
     "/api/v1/decks": {
       "get": {
-        "description": "`name` is a full name such as `A::B`, without looking at case; with it the answer has the deck or no item. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error`, `invalid_cursor` or `invalid_deck_name`.",
+        "description": "`name` is a full name such as `A::B`, without looking at case; with it the answer has the deck or no item. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 422 `validation_error`, `invalid_cursor` or `invalid_deck_name`.",
         "operationId": "list_decks_api_v1_decks_get",
         "parameters": [
           {
@@ -2101,7 +2117,7 @@
     },
     "/api/v1/decks/stats": {
       "get": {
-        "description": "All the decks in one answer, without pages, each with the numbers of `/decks/{deck_id}/stats`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`.",
+        "description": "All the decks in one answer, without pages, each with the numbers of `/decks/{deck_id}/stats`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`.",
         "operationId": "list_deck_stats_api_v1_decks_stats_get",
         "responses": {
           "200": {
@@ -2240,7 +2256,7 @@
         ]
       },
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `deck_not_found`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 404 `deck_not_found`, 422 `validation_error`.",
         "operationId": "get_deck_api_v1_decks__deck_id__get",
         "parameters": [
           {
@@ -2604,7 +2620,7 @@
     },
     "/api/v1/decks/{deck_id}/stats": {
       "get": {
-        "description": "`new` and `review` respect the daily limits of the deck, its subdecks and its parents; `learning` counts also the cards due in the next 20 minutes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `deck_not_found`, 422 `validation_error`.",
+        "description": "`new` and `review` respect the daily limits of the deck, its subdecks and its parents; `learning` counts also the cards due in the next 20 minutes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 404 `deck_not_found`, 422 `validation_error`.",
         "operationId": "get_deck_stats_api_v1_decks__deck_id__stats_get",
         "parameters": [
           {
@@ -2712,7 +2728,7 @@
     },
     "/api/v1/note-types": {
       "get": {
-        "description": "Templates and CSS come only with each type. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "description": "Templates and CSS come only with each type. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 422 `validation_error` or `invalid_cursor`.",
         "operationId": "list_note_types_api_v1_note_types_get",
         "parameters": [
           {
@@ -2994,7 +3010,7 @@
         ]
       },
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `note_type_not_found`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 404 `note_type_not_found`, 422 `validation_error`.",
         "operationId": "get_note_type_api_v1_note_types__note_type_id__get",
         "parameters": [
           {
@@ -3087,7 +3103,7 @@
         ]
       },
       "patch": {
-        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. A changed template is tried with every note, and one check runs at a time. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, `duplicates_exist` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` `too_many_cards` and `note_type_too_large`, when checking the notes takes over 60 s.",
+        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. A changed template is tried with every note, and one check runs at a time. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, `duplicates_exist` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card`, `too_many_cards` and `note_type_too_large`, when checking the notes takes over 60 s.",
         "operationId": "change_note_type_api_v1_note_types__note_type_id__patch",
         "parameters": [
           {
@@ -3233,7 +3249,7 @@
     },
     "/api/v1/notes": {
       "get": {
-        "description": "`q` holds conditions separated by spaces, all of which a note meets; quotes join words. A word is searched in the first field. `deck:A::B` includes subdecks, `tag:x` is the exact tag, `note:name` the note type; also `is:new`, `is:due`, `is:suspended`, `has:image`, `has:audio` and `prop:lapses>3` (`>`, `>=`, `<`, `<=`, `=`, `!=`). A `-` in front negates a condition. Up to 500 characters and 20 conditions. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error`, `invalid_cursor` or `invalid_search`, whose `errors` give the position of the mistake.",
+        "description": "`q` holds conditions separated by spaces, all of which a note meets; quotes join words. A word is searched in the first field. `deck:A::B` includes subdecks, `tag:x` is the exact tag, `note:name` the note type; also `is:new`, `is:due`, `is:suspended`, `has:image`, `has:audio` and `prop:lapses>3` (`>`, `>=`, `<`, `<=`, `=`, `!=`). A `-` in front negates a condition. Up to 500 characters and 20 different conditions; a repeated one counts once. A search takes at most 3 s, and two run at a time for one user; the next one waits up to 3 s for its turn. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected`, 409 `conflict`, 422 `validation_error`, `invalid_cursor`, `invalid_search`, whose `errors` give the position of the mistake, or `search_too_slow`.",
         "operationId": "list_notes_api_v1_notes_get",
         "parameters": [
           {
@@ -3321,6 +3337,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {
@@ -3428,7 +3454,7 @@
         ]
       },
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `note_not_found`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected`, 404 `note_not_found`, 422 `validation_error`.",
         "operationId": "get_note_api_v1_notes__note_id__get",
         "parameters": [
           {
@@ -3521,7 +3547,7 @@
         ]
       },
       "patch": {
-        "description": "Cards that stay keep their study history and new ones go to the deck of the note. A change that would leave an existing card without front is refused. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "description": "Cards that stay keep their study history and new ones go to the deck of the first card. A change that would leave existing cards without front is refused with one entry in `errors` for each, unless `delete_cards` is true. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "change_note_api_v1_notes__note_id__patch",
         "parameters": [
           {
@@ -3667,7 +3693,7 @@
     },
     "/api/v1/presets": {
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 422 `validation_error` or `invalid_cursor`.",
         "operationId": "list_presets_api_v1_presets_get",
         "parameters": [
           {

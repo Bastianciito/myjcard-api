@@ -73,7 +73,7 @@ class Cards:
 
     async def next_position(self, deck_id: UUID) -> int:
         query = select(func.coalesce(func.max(CardRow.new_position), 0) + 1).where(
-            CardRow.deck_id == deck_id, CardRow.state == CardState.NEW.value, ~CardRow.suspended
+            CardRow.deck_id == deck_id, CardRow.state == CardState.NEW.value
         )
         return int((await self._session.scalars(query)).one())
 
@@ -85,6 +85,12 @@ class Cards:
             .limit(1)
         )
         return await self._session.scalar(query) is not None
+
+    async def delete(self, note_id: UUID, card_ids: Sequence[UUID]) -> None:
+        owned = select(NoteRow.id).where(NoteRow.id == note_id, NoteRow.user_id == self._user_id)
+        await self._session.execute(
+            delete(CardRow).where(CardRow.id.in_(card_ids), CardRow.note_id.in_(owned))
+        )
 
     async def add(self, rows: list[dict[str, object]]) -> None:
         await self._session.execute(insert(CardRow), rows)

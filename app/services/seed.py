@@ -21,13 +21,29 @@ from app.infra.repositories.starting_content import add_starting_note_type
 from app.services import accounts
 from app.services.clock import Clock
 from app.services.decks import Deck, DeckService
-from app.services.notes import NewNote, NoteService
+from app.services.notes import REFUSALS, NewNote, PreparedNote, prepare_note, store_note
+from app.services.refusing import refusing
 
 logger = structlog.get_logger()
 
 
 class SeedError(RuntimeError):
     pass
+
+
+async def _store_example(
+    session: AsyncSession, user_id: UUID, deck_id: UUID, note: PreparedNote
+) -> None:
+    try:
+        with refusing(REFUSALS):
+            async with session.begin_nested():
+                stored = await store_note(session, user_id, deck_id, note)
+    except Refusal as refusal:
+        if refusal.code != "duplicate_note":
+            raise SeedError(f"an example note was refused: {refusal.code}") from None
+        return
+    if stored is None:
+        raise SeedError("a note type changed while the seed ran: run again")
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,21 +89,19 @@ class Seeder:
         return deck_id
 
     async def _add_example_notes(self, user_id: UUID, deck_id: UUID) -> None:
-        notes = NoteService(self.sessions, self.clock)
-        for note in SEED_NOTES:
-            await self._add_example_note(notes, user_id, deck_id, note)
+        prepared = [await self._prepared(user_id, deck_id, note) for note in SEED_NOTES]
+        async with self.sessions.begin() as session:
+            for note in prepared:
+                await _store_example(session, user_id, deck_id, note)
 
-    async def _add_example_note(
-        self, notes: NoteService, user_id: UUID, deck_id: UUID, note: SeedNote
-    ) -> None:
+    async def _prepared(self, user_id: UUID, deck_id: UUID, note: SeedNote) -> PreparedNote:
         new = NewNote(note_type=note.note_type, fields=note.fields, tags=note.tags)
         try:
-            await notes.create(user_id, deck_id, new)
+            return await prepare_note(self.sessions, user_id, deck_id, new)
         except Refusal as refusal:
-            if refusal.code != "duplicate_note":
-                raise SeedError(
-                    f"the example note of '{note.note_type}' was refused: {refusal.code}"
-                ) from None
+            raise SeedError(
+                f"the example note of '{note.note_type}' was refused: {refusal.code}"
+            ) from None
 
     async def _add_missing_note_types(self, user_id: UUID) -> None:
         async with self.sessions.begin() as session:

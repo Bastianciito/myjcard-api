@@ -37,7 +37,7 @@ class NoteTypes:
         )
         if lock or share:
             query = query.with_for_update(read=share)
-        return await self._session.scalar(query)
+        return await self._session.scalar(query.execution_options(populate_existing=True))
 
     async def named(self, name: str, *, share: bool = False) -> NoteTypeRow | None:
         query = select(NoteTypeRow).where(

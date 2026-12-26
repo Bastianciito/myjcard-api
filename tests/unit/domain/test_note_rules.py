@@ -1,3 +1,4 @@
+import unicodedata
 from collections.abc import Mapping
 from hashlib import sha256
 from uuid import UUID, uuid4
@@ -274,3 +275,11 @@ def test_ac_wp107_a_field_is_parsed_once_for_all_the_cards_of_a_note(
 
     assert parsed.count("{{c1::a}} {{c2::b}} {{c3::c}}") == 1
     assert parsed.count("extra") == 1
+
+
+@pytest.mark.parametrize("raw", ["J\u030c", "T\u0308", "H\u0331", "\u0130\u0316", "\u212b"])
+def test_ac_wp107_a_tag_is_nfc_and_lower_case_however_often_cleaned(raw: str) -> None:
+    [tag] = clean_tags([raw])
+
+    assert tag == unicodedata.normalize("NFC", tag)
+    assert clean_tags([tag]) == [tag]

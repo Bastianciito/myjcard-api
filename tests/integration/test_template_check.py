@@ -5,6 +5,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -313,3 +314,26 @@ async def test_ac_wp107_changes_that_wait_for_a_check_do_not_use_all_the_connect
 
     assert (len(saved), edited.status_code, read.status_code) == (30, 200, 200)
     assert (await change).status_code == 200
+
+
+async def test_ac_wp107_nothing_is_checked_twice_when_nothing_changed(
+    studied: Studied, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await studied.note("a", "b")
+    async with paused(monkeypatch) as pause:
+        change = studied.patch(studied.change())
+        await pause.reached(change)
+        response = await pause.result(change)
+
+    assert (response.status_code, len(pause.calls)) == (200, 1)
+
+
+async def test_ac_wp107_the_check_of_another_user_does_not_take_the_turn(
+    studied: Studied,
+) -> None:
+    await studied.note("a", "b")
+    studied.api.site.app.state.template_checks.add(uuid4())
+
+    response = await studied.patch(studied.change())
+
+    assert response.status_code == 200

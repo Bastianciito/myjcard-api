@@ -139,7 +139,8 @@ def _detail(note_type: NoteType) -> NoteTypeDetail:
     summary="List note types with their fields",
     description=(
         "Templates and CSS come only with each type. "
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or "
+        "`origin_rejected`, "
         "422 `validation_error` or `invalid_cursor`."
     ),
     responses=resource_responses(400, 401, 403, 422),
@@ -196,7 +197,8 @@ async def create_note_type(
     "/{note_type_id}",
     summary="One note type",
     description=(
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or "
+        "`origin_rejected`, "
         "404 `note_type_not_found`, 422 `validation_error`."
     ),
     responses=resource_responses(400, 401, 403, 404, 422, etag_on=200),
@@ -221,7 +223,7 @@ async def get_note_type(
         "`template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, "
         "`duplicates_exist` or `conflict`, 412 `precondition_failed`, "
         "413 `content_too_large`, 422 as when "
-        "creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` "
+        "creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card`, "
         "`too_many_cards` and `note_type_too_large`, when checking the notes takes over 60 s."
     ),
     responses=resource_responses(400, 401, 403, 404, 409, 412, 413, 422, etag_on=200),

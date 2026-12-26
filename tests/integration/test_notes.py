@@ -2,12 +2,14 @@ import asyncio
 import io
 import json
 import threading
+from collections.abc import Callable
 from hashlib import sha256
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
-from app.domain.note_rules import plan_cards
+from app.domain.note_rules import clean_tags, plan_cards
 from app.services import notes as note_service
 from sqlalchemy import text
 
@@ -17,6 +19,7 @@ from tests.integration.notes import (
     NOTES,
     REVERSED,
     basic,
+    card_path,
     cloze,
     create,
     note_path,
@@ -432,30 +435,15 @@ LOCKED_TYPE = "SELECT id FROM app.note_types WHERE name = 'Básica' FOR UPDATE"
 SHARED_TYPE = "SELECT id FROM app.note_types WHERE name = 'Básica' FOR SHARE"
 
 
-async def test_ac_wp107_a_new_note_reads_its_type_for_share_before_it_checks_it(
-    shared_api: Api, monkeypatch: pytest.MonkeyPatch
+async def test_ac_wp107_a_new_note_takes_its_type_for_share_before_it_is_stored(
+    shared_api: Api,
 ) -> None:
     api = shared_api
     deck = await api.deck("deck")
-    checked: list[str] = []
 
-    def plan(*arguments: Any) -> Any:
-        checked.append("checked")
-        return plan_cards(*arguments)
+    was_waiting, response = await waits_for(api, LOCKED_TYPE, api.post(notes_of(deck), basic("a")))
 
-    monkeypatch.setattr(note_service, "plan_cards", plan)
-
-    async with api.site.app.state.session_factory() as holder:
-        await holder.execute(text(LOCKED_TYPE))
-        async with asyncio.timeout(30):
-            task = asyncio.ensure_future(api.post(notes_of(deck), basic("a")))
-            while await waiting(api) == 0:
-                assert not task.done(), task.result().text
-        checked_while_held = list(checked)
-        await holder.commit()
-    response = await task
-
-    assert (checked_while_held, checked, response.status_code) == ([], ["checked"], 201)
+    assert (was_waiting, response.status_code) == (True, 201)
 
 
 async def test_ac_wp107_new_notes_of_a_type_do_not_wait_for_each_other_to_read_it(
@@ -554,3 +542,162 @@ async def test_ac_wp107_a_note_deleted_while_its_change_waits_is_not_found(
         await holder.commit()
 
     assert problem(await task) == (404, "note_not_found")
+
+
+def lost(response: httpx.Response) -> list[tuple[list[str | int], str]]:
+    return [(item["loc"], item["type"]) for item in response.json()["errors"]]
+
+
+ANSWERED = (
+    "INSERT INTO app.review_logs (user_id, card_id, client_review_id, rating, state_before, "
+    "snapshot_before, reviewed_at, duration_ms) "
+    "VALUES (:user, :card, uuidv7(), 3, 0, '{}', now(), 1)"
+)
+
+
+async def studied_cloze(api: Api, deck: dict[str, Any]) -> dict[str, Any]:
+    note = await create(api, deck, cloze("{{c1::a}} {{c2::b}} {{c3::c}}"))
+    for card in note["cards"]:
+        await api.site.change(STUDY, id=UUID(card["id"]))
+        await api.site.change(ANSWERED, user=await api.user_id(), card=UUID(card["id"]))
+    return await reread(api, note)
+
+
+async def history(api: Api) -> set[str]:
+    return {str(row[0]) for row in await api.site.rows("SELECT card_id FROM app.review_logs")}
+
+
+async def test_ac_wp107_an_edit_that_empties_cards_names_each_and_changes_nothing(
+    api: Api,
+) -> None:
+    deck = await api.deck("deck")
+    note = await studied_cloze(api, deck)
+    kept, second, third = (card["id"] for card in note["cards"])
+
+    for body in ({}, {"delete_cards": False}):
+        response = await api.patch(
+            note_path(note), {"fields": {"Texto": "{{c1::a}}"}, "tags": ["x"]} | body
+        )
+
+        assert problem(response) == (422, "edit_empties_card")
+        assert lost(response) == [
+            (["cards", second], "edit_empties_card"),
+            (["cards", third], "edit_empties_card"),
+        ]
+    assert await reread(api, note) == note
+    assert await history(api) == {kept, second, third}
+
+
+async def test_ac_wp107_delete_cards_deletes_the_emptied_cards_with_their_history(
+    api: Api,
+) -> None:
+    deck = await api.deck("deck")
+    note = await studied_cloze(api, deck)
+    _, second, _ = note["cards"]
+
+    response = await api.patch(
+        note_path(note), {"fields": {"Texto": "{{c2::b}} {{c4::d}}"}, "delete_cards": True}
+    )
+
+    assert response.status_code == 200, response.text
+    cards = response.json()["cards"]
+    assert [card["ord"] for card in cards] == [2, 4]
+    assert cards[0] == second
+    assert cards[1]["state"] == "new"
+    assert await history(api) == {second["id"]}
+    assert await stored(api) == (1, 2)
+
+
+@pytest.mark.parametrize("delete_cards", [False, True])
+async def test_ac_wp107_a_note_is_never_left_without_cards(api: Api, *, delete_cards: bool) -> None:
+    deck = await api.deck("deck")
+    note = await studied_cloze(api, deck)
+
+    response = await api.patch(
+        note_path(note), {"fields": {"Texto": "no card"}, "delete_cards": delete_cards}
+    )
+
+    assert problem(response) == (422, "note_without_cards")
+    assert await reread(api, note) == note
+    assert len(await history(api)) == 3
+
+
+@pytest.mark.parametrize("body", [{"delete_cards": True}, {"tags": [], "delete_cards": True}])
+async def test_ac_wp107_delete_cards_alone_deletes_nothing(
+    api: Api, body: dict[str, object]
+) -> None:
+    deck = await api.deck("deck")
+    note = await studied_cloze(api, deck)
+
+    response = await api.patch(note_path(note), body)
+
+    assert response.status_code == 200
+    assert response.json()["cards"] == note["cards"]
+    assert len(await history(api)) == 3
+
+
+async def test_ac_wp107_delete_cards_is_a_boolean(api: Api) -> None:
+    deck = await api.deck("deck")
+    note = await create(api, deck, basic("a"))
+
+    for value in ("true", 1, None):
+        response = await api.patch(note_path(note), {"delete_cards": value})
+
+        assert problem(response) == (422, "validation_error")
+
+
+async def test_ac_wp107_added_cards_go_to_the_deck_of_the_first_card(api: Api) -> None:
+    deck, other = await api.deck("deck"), await api.deck("other")
+    note = await create(api, deck, cloze("{{c1::a}} {{c2::b}}"))
+    await api.patch(card_path(note["cards"][1]), {"deck_id": other["id"]})
+
+    response = await api.patch(
+        note_path(note), {"fields": {"Texto": "{{c1::a}} {{c2::b}} {{c3::c}}"}}
+    )
+
+    assert [card["deck_id"] for card in response.json()["cards"]] == [
+        deck["id"],
+        other["id"],
+        deck["id"],
+    ]
+
+
+async def test_ac_wp107_the_list_holds_a_summary_of_each_note(api: Api) -> None:
+    deck = await api.deck("deck")
+    note = await create(api, deck, basic("**a**", tags=["t"]))
+
+    [item] = (await api.get(NOTES)).json()["items"]
+
+    assert item == {
+        "id": note["id"],
+        "note_type_id": note["note_type_id"],
+        "sort_field": "a",
+        "tags": ["t"],
+        "version": 1,
+        "created_at": note["created_at"],
+        "updated_at": note["updated_at"],
+    }
+
+
+async def test_ac_wp107_a_changed_note_is_rendered_and_its_tags_cleaned_off_the_event_loop(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deck = await api.deck("deck")
+    note = await create(api, deck, basic("a"))
+    threads: list[int] = []
+
+    def watched(real: Callable[..., Any]) -> Callable[..., Any]:
+        def call(*arguments: Any) -> Any:
+            threads.append(threading.get_ident())
+            return real(*arguments)
+
+        return call
+
+    monkeypatch.setattr(note_service, "plan_cards", watched(plan_cards))
+    monkeypatch.setattr(note_service, "clean_tags", watched(clean_tags))
+
+    response = await api.patch(note_path(note), {"fields": {"Anverso": "b"}, "tags": ["x"]})
+
+    assert response.status_code == 200
+    assert len(threads) == 2
+    assert threading.get_ident() not in threads
