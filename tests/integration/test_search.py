@@ -1,10 +1,13 @@
 import asyncio
 import io
 import json
+from datetime import timedelta
+from random import Random
 from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
+from app.domain.markup import Audio, Image, parse_markup
 from fastapi import FastAPI
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
@@ -167,13 +170,35 @@ async def test_ac_wp107_lapses_are_compared(api: Api) -> None:
     [
         (
             "image",
-            [IMAGE, f"a\n\\\\{IMAGE}", f"![a \\] b](media:{MEDIA.upper()})"],
-            [AUDIO, f"\\{IMAGE}", "![x](http://a/b.png)", f"![a\nb](media:{MEDIA})", "![x]"],
+            [
+                IMAGE,
+                f"a\n\\\\{IMAGE}",
+                f"![a\\](media:{MEDIA.upper()})",
+                f"![a \\[ b](media:{MEDIA})",
+                f"![audio](media:{MEDIA})",
+                f"![{{a|b}}](media:{MEDIA})",
+            ],
+            [
+                AUDIO,
+                f"\\{IMAGE}",
+                "![x](http://a/b.png)",
+                f"![a\nb](media:{MEDIA})",
+                "![x]",
+                f"![a \\] b](media:{MEDIA})",
+                f"{{{IMAGE}|reading}}",
+            ],
         ),
         (
             "audio",
             [AUDIO, f"x {AUDIO}", f"\\\\{AUDIO}"],
-            [IMAGE, f"\\{AUDIO}", "[audio](media:123)", "audio"],
+            [
+                IMAGE,
+                f"\\{AUDIO}",
+                "[audio](media:123)",
+                "audio",
+                f"![audio](media:{MEDIA})",
+                f"{{x|{AUDIO}}}",
+            ],
         ),
     ],
 )
@@ -281,3 +306,119 @@ async def test_ac_wp107_searching_media_in_marks_left_open_takes_little_time(api
     async with asyncio.timeout(10):
         assert await found(api, "has:image") == []
         assert await found(api, "has:audio") == []
+
+
+PIECES = (
+    "!",
+    "[",
+    "]",
+    "(",
+    ")",
+    "\\",
+    "|",
+    "{",
+    "}",
+    "*",
+    ":",
+    "-",
+    " ",
+    "\n",
+    "\u3000",
+    "a",
+    "audio",
+    "{{c1::",
+    "}}",
+    "::",
+    "[audio]",
+    "![",
+    "](media:",
+    f"{MEDIA})",
+    f"(media:{MEDIA})",
+    f"[audio](media:{MEDIA})",
+    f"![a](media:{MEDIA})",
+)
+ANY_NOTE = (
+    "INSERT INTO app.notes (user_id, note_type_id, allow_duplicates, fields, sort_field, "
+    "checksum) SELECT t.user_id, t.id, false, jsonb_build_object('f', CAST(:value AS text)), "
+    ":name, sha256(convert_to(:name, 'UTF8')) FROM app.note_types t WHERE t.name = 'Básica'"
+)
+
+
+def drawn(value: str, kind: type[Image] | type[Audio]) -> bool:
+    return any(isinstance(token, kind) for token in parse_markup(value, clozes=True))
+
+
+async def test_ac_wp107_media_agrees_with_the_parser_that_draws_the_card(api: Api) -> None:
+    pick = Random(107)  # noqa: S311
+    values = ["".join(pick.choice(PIECES) for _ in range(pick.randint(1, 9))) for _ in range(1_500)]
+    for number, value in enumerate(values):
+        await api.site.change(ANY_NOTE, value=value, name=f"{number:05}")
+
+    for query, kind in (("has:image", Image), ("has:audio", Audio)):
+        expected = [f"{number:05}" for number, value in enumerate(values) if drawn(value, kind)]
+        assert len(expected) > 50
+        listed: list[str] = []
+        cursor: str | None = None
+        while True:
+            params: dict[str, str | int] = {"q": query, "limit": 200}
+            if cursor:
+                params["cursor"] = cursor
+            body = (await api.get(NOTES, **params)).json()
+            listed += [item["sort_field"] for item in body["items"]]
+            cursor = body["next_cursor"]
+            if cursor is None:
+                break
+        wrong = set(listed) ^ set(expected)
+        assert not wrong, [values[int(name)] for name in sorted(wrong)[:10]]
+
+
+async def test_ac_wp107_is_due_takes_the_next_20_minutes_and_no_daily_limit(api: Api) -> None:
+    none = await api.created(
+        "/api/v1/presets", {"name": "none", "options": {"reviews_per_day": 0, "new_per_day": 0}}
+    )
+    deck = await api.created("/api/v1/decks", {"name": "deck", "preset_id": none["id"]})
+    now = api.site.clock.now
+    for name, minutes in (("soon", 19), ("later", 21)):
+        note = await made(api, deck, name)
+        await api.site.change(
+            "UPDATE app.cards SET state = 1, step = 0, last_review = :seen, due = :due "
+            "WHERE note_id = :note",
+            seen=now,
+            due=now + timedelta(minutes=minutes),
+            note=UUID(note["id"]),
+        )
+    review = await made(api, deck, "review")
+    await set_cards(
+        api, review, "state = 2, due = '2026-12-25 12:00+00', last_review = '2026-12-20'"
+    )
+
+    assert await found(api, "is:due") == ["soon", "review"]
+
+
+async def test_ac_wp107_note_only_looks_at_the_types_of_the_user(shared_api: Api) -> None:
+    with statements(shared_api) as sent:
+        assert await found(shared_api, "note:Básica") == []
+
+    [search] = [statement for statement in sent if "app.notes" in statement]
+    assert "app.note_types.user_id" in search
+
+
+async def test_ac_wp107_a_deck_or_type_that_does_not_exist_finds_nothing(api: Api) -> None:
+    deck = await api.deck("deck")
+    await made(api, deck, "a")
+
+    assert await found(api, "deck:nothing") == []
+    assert await found(api, "note:nothing") == []
+    assert await found(api, "-deck:nothing") == ["a"]
+
+
+async def test_ac_wp107_another_word_with_a_colon_is_text(api: Api) -> None:
+    deck = await api.deck("deck")
+    await made(api, deck, "N5: cat")
+
+    assert await found(api, "N5:") == ["N5: cat"]
+
+
+@pytest.mark.parametrize("query", ["is:nuevo", "has:video", "prop:reps>1", "prop:lapses~1"])
+async def test_ac_wp107_an_unknown_value_of_an_operator_is_refused(api: Api, query: str) -> None:
+    assert problem(await api.get(NOTES, q=query)) == (422, "invalid_search")

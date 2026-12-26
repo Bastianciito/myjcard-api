@@ -173,7 +173,10 @@ def parse_query(source: str) -> tuple[Condition, ...]:
     unstorable = UNSTORABLE.search(source)
     if unstorable is not None:
         raise SearchError(unstorable.start())
-    words = _words(source)
-    if len(words) > MAX_CONDITIONS:
-        raise SearchError(words[MAX_CONDITIONS].start)
-    return tuple(map(_condition, words))
+    conditions: dict[Condition, None] = {}
+    for word in _words(source):
+        condition = _condition(word)
+        if condition not in conditions and len(conditions) == MAX_CONDITIONS:
+            raise SearchError(word.start)
+        conditions[condition] = None
+    return tuple(conditions)

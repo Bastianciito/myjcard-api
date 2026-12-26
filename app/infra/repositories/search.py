@@ -2,9 +2,22 @@ import operator
 from collections.abc import Mapping
 from uuid import UUID
 
-from sqlalchemy import ColumnExpressionArgument, exists, false, func, not_, or_, select
+from sqlalchemy import (
+    ColumnExpressionArgument,
+    Text,
+    column,
+    exists,
+    false,
+    func,
+    not_,
+    or_,
+    select,
+    true,
+)
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.domain.markup import ESCAPE
 from app.domain.markup import UUID as MEDIA_ID
 from app.domain.scheduling import CardState
 from app.domain.search import (
@@ -24,11 +37,27 @@ from app.domain.search import (
 from app.infra.db.study_models import CardRow, DeckRow, NoteRow, NoteTypeRow
 from app.infra.repositories.decks import Window, in_study, learning_due, review_due, subtree
 
-UNESCAPED = r"(^|[^\\])(\\\\)*"
-MEDIA_PATTERNS = {
-    MediaKind.IMAGE: rf"{UNESCAPED}!\[([^\[\]\n\\]|\\.)*\]\(media:{MEDIA_ID}\)",
-    MediaKind.AUDIO: rf"{UNESCAPED}\[audio\]\(media:{MEDIA_ID}\)",
+SPACES = r"\u0009-\u000d\u001c-\u0020\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000"
+LONE_BACKSLASH = r"\\(?![*{}\[!:\\-])"
+DESCRIPTION = rf"(?:[^\[\]\n\\]|{ESCAPE}|{LONE_BACKSLASH})*"
+READING_TEXT = rf"(?:[^{{}}|\n\\]|{ESCAPE}|{LONE_BACKSLASH})+"
+FILLED = rf"(?=(?:(?!\n)[{SPACES}])*[^{SPACES}{{}}|])"
+SOUGHT = {
+    MediaKind.IMAGE: rf"!\[{DESCRIPTION}\]\(media:{MEDIA_ID}\)",
+    MediaKind.AUDIO: rf"\[audio\]\(media:{MEDIA_ID}\)",
 }
+OTHER_MARKS = (
+    ESCAPE,
+    rf"\{{{FILLED}{READING_TEXT}\|{FILLED}{READING_TEXT}\}}",
+    r"\{\{c[1-9][0-9]{0,2}::",
+)
+
+
+def _marks(kind: MediaKind) -> str:
+    others = [pattern for other, pattern in SOUGHT.items() if other is not kind]
+    return "|".join([f"({SOUGHT[kind]})", *others, *OTHER_MARKS])
+
+
 COMPARISONS = {
     Comparison.MORE: operator.gt,
     Comparison.AT_LEAST: operator.ge,
@@ -56,7 +85,21 @@ def _in_state(state: StudyState, window: Window) -> ColumnElement[bool]:
 
 def _has_media(kind: MediaKind) -> ColumnElement[bool]:
     values = func.jsonb_each_text(NoteRow.fields).table_valued("key", "value")
-    return exists(select(values.c.key).where(values.c.value.regexp_match(MEDIA_PATTERNS[kind])))
+    marks = (
+        func.regexp_matches(values.c.value, _marks(kind), "g")
+        .table_valued(column("found", ARRAY(Text)))
+        .render_derived()
+        .lateral()
+    )
+    return exists(
+        select(values.c.key)
+        .select_from(values)
+        .join(marks, true())
+        .where(
+            values.c.value.contains("](media:", autoescape=True),
+            marks.c.found[1].is_not(None),
+        )
+    )
 
 
 def _matches(  # noqa: PLR0911

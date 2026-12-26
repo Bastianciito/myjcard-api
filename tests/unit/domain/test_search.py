@@ -90,7 +90,7 @@ def test_ac_wp107_a_minus_negates_a_condition() -> None:
         ("ab\x00", 2),
         ("ab\udfff", 2),
         ("x" * 501, 500),
-        (" ".join("a" * 21), 40),
+        (" ".join("abcdefghijklmnopqrstu"), 40),
     ],
 )
 def test_ac_wp107_a_search_badly_written_says_where(query: str, position: int) -> None:
@@ -123,3 +123,18 @@ def test_ac_wp107_a_search_error_keeps_no_search_text() -> None:
 
     assert error is not None
     assert secret not in repr(error) + str(error.__context__) + str(error.__cause__)
+
+
+def test_ac_wp107_repeated_conditions_count_once() -> None:
+    query = " ".join(["a", "-a", "tag:x", "tag:X", "a"] * 8)
+
+    assert parse_query(query) == parse_query("a -a tag:x")
+
+
+def test_ac_wp107_twenty_one_different_conditions_are_too_many_however_often_repeated() -> None:
+    words = " ".join(f"w{number}" for number in range(20))
+
+    assert len(parse_query(f"{words} w0 w19")) == 20
+    with pytest.raises(SearchError) as error:
+        parse_query(f"{words} w0 w20")
+    assert error.value.position == len(words) + 4
