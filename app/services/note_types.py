@@ -1,8 +1,8 @@
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -146,7 +146,11 @@ async def _complete(repository: NoteTypes, rows: Sequence[NoteTypeRow]) -> list[
     ]
 
 
-async def _check(kind: str, fields: Sequence[Field], templates: Sequence[Template]) -> None:
+async def _check(
+    kind: str,
+    fields: Sequence[Field] | Sequence[FieldDraft],
+    templates: Sequence[Template] | Sequence[TemplateDraft],
+) -> None:
     await asyncio.to_thread(
         check_definition,
         NoteKind(kind),
@@ -185,20 +189,33 @@ def _check_ids(drafts: Sequence[UUID | None], known: set[UUID], part: str) -> No
         raise invalid(f"duplicate_{part}_id", f"A {part} id is repeated.")
 
 
-def _fields_after(current: Sequence[Field], drafts: Sequence[FieldDraft] | None) -> list[Field]:
+async def _ids_for_new(
+    repository: NoteTypes, *drafts: Sequence[FieldDraft] | Sequence[TemplateDraft] | None
+) -> Iterator[UUID]:
+    new = sum(draft.id is None for group in drafts if group is not None for draft in group)
+    return iter(await repository.new_ids(new))
+
+
+def _fields_after(
+    current: Sequence[Field], drafts: Sequence[FieldDraft] | None, new_ids: Iterator[UUID]
+) -> list[Field]:
     if drafts is None:
         return list(current)
     _check_ids([draft.id for draft in drafts], {field.id for field in current}, "field")
-    return [Field(draft.id or uuid4(), draft.name) for draft in drafts]
+    return [Field(draft.id or next(new_ids), draft.name) for draft in drafts]
 
 
 def _templates_after(
-    current: Sequence[Template], drafts: Sequence[TemplateDraft] | None
+    current: Sequence[Template],
+    drafts: Sequence[TemplateDraft] | None,
+    new_ids: Iterator[UUID],
 ) -> list[Template]:
     if drafts is None:
         return list(current)
     _check_ids([draft.id for draft in drafts], {item.id for item in current}, "template")
-    return [Template(draft.id or uuid4(), draft.name, draft.front, draft.back) for draft in drafts]
+    return [
+        Template(draft.id or next(new_ids), draft.name, draft.front, draft.back) for draft in drafts
+    ]
 
 
 async def _check_notes(
@@ -275,14 +292,13 @@ class NoteTypeService:
         return found
 
     async def create(self, user_id: UUID, new: NewNoteType) -> NoteType:
-        fields = [Field(uuid4(), draft.name) for draft in new.fields]
-        templates = [
-            Template(uuid4(), draft.name, draft.front, draft.back) for draft in new.templates
-        ]
-        await _check(new.kind.value, fields, templates)
+        await _check(new.kind.value, new.fields, new.templates)
         with refusing(REFUSALS):
             async with self.sessions.begin() as session:
                 repository = NoteTypes(session, user_id)
+                new_ids = await _ids_for_new(repository, new.fields, new.templates)
+                fields = _fields_after((), new.fields, new_ids)
+                templates = _templates_after((), new.templates, new_ids)
                 row = await repository.add(
                     {
                         "name": new.name,
@@ -306,8 +322,9 @@ class NoteTypeService:
                     raise note_type_not_found()
                 expected.check(row.version)
                 [before] = await _complete(repository, [row])
-                fields = _fields_after(before.fields, changes.fields)
-                templates = _templates_after(before.templates, changes.templates)
+                new_ids = await _ids_for_new(repository, changes.fields, changes.templates)
+                fields = _fields_after(before.fields, changes.fields, new_ids)
+                templates = _templates_after(before.templates, changes.templates, new_ids)
                 if changes.fields is not None or changes.templates is not None:
                     await self._replace_parts(repository, before, fields, templates)
                 if changes.name is not None:

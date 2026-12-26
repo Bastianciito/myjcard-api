@@ -52,6 +52,10 @@ class NoteTypes:
         )
         return (await self._session.scalars(query)).all()
 
+    async def new_ids(self, count: int) -> Sequence[UUID]:
+        query = select(func.uuidv7()).select_from(func.generate_series(1, count).alias())
+        return (await self._session.scalars(query)).all()
+
     async def add(self, values: dict[str, object]) -> NoteTypeRow:
         query = insert(NoteTypeRow).values(user_id=self._user_id, **values).returning(NoteTypeRow)
         return (await self._session.scalars(query)).one()

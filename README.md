@@ -2,7 +2,7 @@
 
 HTTP API of myjcard, a personal spaced-repetition web app: notes, cards, FSRS and SM-2 scheduling, image and audio media, and an authenticated REST API. Python 3.13 and FastAPI.
 
-Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz` the login (`/api/v1/auth/login`, `logout` and `me`), and decks, study presets and note types (`/api/v1/decks`, `presets` and `note-types`), logs JSON lines and answers every error as `application/problem+json`.
+Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz`, the login (`/api/v1/auth/login`, `logout` and `me`), and decks, study presets and note types (`/api/v1/decks`, `presets` and `note-types`), logs JSON lines and answers every error as `application/problem+json`.
 
 ## Requirements
 

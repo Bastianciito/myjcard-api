@@ -166,10 +166,10 @@ class DeckService:
                 if changes.preset_id is not None:
                     presets = Presets(session, user_id)
                     row.preset_id = await self._preset_for(presets, changes.preset_id, None)
-                if changes.name is not None:
-                    row.name = changes.name
                 if changes.moves and changes.parent_id != row.parent_id:
                     await self._move(decks, row, changes.parent_id)
+                if changes.name is not None:
+                    row.name = changes.name
                 row.version += 1
         logger.info("deck.changed")
         return _described(row)
