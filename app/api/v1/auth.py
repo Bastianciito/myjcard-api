@@ -78,10 +78,11 @@ def _describe(access: Access) -> CurrentAccess:
     summary="Open a web session",
     description=(
         "Sets the `__Host-session` cookie. Needs the `Origin` of the site, but no CSRF token. "
-        "Errors: 401 `invalid_credentials`, 403 `origin_rejected`, 413 `content_too_large`, "
+        "Errors: 401 `invalid_credentials`, 403 `origin_rejected`, 409 `conflict`, "
+        "413 `content_too_large`, "
         "422 `validation_error`, 429 `rate_limited` with `Retry-After`."
     ),
-    responses=problem_responses(401, 403, 413, 422, 429),
+    responses=problem_responses(401, 403, 409, 413, 422, 429),
 )
 async def login(credentials: LoginRequest, request: Request, response: Response) -> CurrentAccess:
     try:
@@ -119,9 +120,9 @@ async def login(credentials: LoginRequest, request: Request, response: Response)
     description=(
         "Deletes the session and its cookie. Needs the `Origin` of the site and `X-CSRF-Token`. "
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `origin_rejected`, "
-        "`csrf_invalid` or, with a personal token, `insufficient_scope`."
+        "`csrf_invalid` or, with a personal token, `insufficient_scope`, 409 `conflict`."
     ),
-    responses=problem_responses(400, 401, 403),
+    responses=problem_responses(400, 401, 403, 409),
 )
 async def logout(access: WebAccess, request: Request, response: Response) -> None:
     if access.session_id is not None:

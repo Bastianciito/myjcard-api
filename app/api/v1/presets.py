@@ -167,7 +167,8 @@ async def list_presets(
     summary="Create a study preset",
     description=(
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
-        "`origin_rejected` or `csrf_invalid`, 409 `preset_name_taken`, 413 `content_too_large`, "
+        "`origin_rejected` or `csrf_invalid`, "
+        "409 `preset_name_taken` or `conflict`, 413 `content_too_large`, "
         "422 `validation_error` or `algorithm_not_available`."
     ),
     responses=resource_responses(400, 401, 403, 409, 413, 422, etag_on=201),
@@ -195,7 +196,8 @@ async def create_preset(
     description=(
         "Only what is sent changes. "
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
-        "`origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `preset_name_taken`, "
+        "`origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, "
+        "409 `preset_name_taken` or `conflict`, "
         "412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error` or "
         "`algorithm_not_available`."
     ),
@@ -237,7 +239,8 @@ async def change_preset(  # noqa: PLR0913, PLR0917
     summary="Delete a study preset",
     description=(
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
-        "`origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `default_preset` or "
+        "`origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, "
+        "409 `conflict`, `default_preset` or "
         "`preset_in_use`, 422 `validation_error`."
     ),
     responses=resource_responses(400, 401, 403, 404, 409, 422),

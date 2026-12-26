@@ -1,14 +1,11 @@
-import asyncio
-from collections.abc import Awaitable
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import httpx
 import pytest
-from sqlalchemy import text
 
-from tests.integration.api import DECKS, PRESETS, Api, problem
+from tests.integration.api import DECKS, PRESETS, Api, one_after_the_other, problem, waits_for
 
 pytestmark = pytest.mark.anyio
 
@@ -17,7 +14,6 @@ WRONG_PATHS = (
     "ON parent.id = child.parent_id WHERE ltree2text(child.path) IS DISTINCT FROM "
     "coalesce(ltree2text(parent.path) || '.', '') || replace(child.id::text, '-', '')"
 )
-BLOCKED = "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0"
 
 
 async def shape(api: Api) -> dict[str, tuple[str | None, int]]:
@@ -30,6 +26,11 @@ async def shape(api: Api) -> dict[str, tuple[str | None, int]]:
         str(name): (None if parent is None else str(parent), int(str(depth)))
         for name, parent, depth in rows
     }
+
+
+async def found(api: Api, name: str) -> list[str]:
+    response = await api.get(DECKS, name=name)
+    return [item["id"] for item in response.json()["items"]]
 
 
 async def move(api: Api, deck: dict[str, Any], parent: dict[str, Any] | None) -> httpx.Response:
@@ -348,25 +349,7 @@ async def test_ac_wp106_answers_of_today_use_up_the_limits_of_the_counters(api: 
     assert await counts(api, deck) == (2, 0, 1)
 
 
-async def waiting(api: Api) -> int:
-    [(blocked,)] = await api.site.rows(BLOCKED)
-    return int(str(blocked))
-
-
-async def one_after_the_other(
-    api: Api, first: Awaitable[httpx.Response], second: Awaitable[httpx.Response]
-) -> tuple[httpx.Response, httpx.Response]:
-    async with api.site.app.state.session_factory() as holder:
-        await holder.execute(text("SELECT 1 FROM app.decks FOR UPDATE"))
-        tasks = []
-        async with asyncio.timeout(30):
-            for number, request in enumerate((first, second), start=1):
-                tasks.append(asyncio.ensure_future(request))
-                while await waiting(api) < number:
-                    assert not tasks[-1].done(), tasks[-1].result().text
-        await holder.commit()
-    one, two = await asyncio.gather(*tasks)
-    return one, two
+DECK_ROWS = "SELECT 1 FROM app.decks FOR UPDATE"
 
 
 @pytest.mark.parametrize("round_", range(3))
@@ -377,7 +360,9 @@ async def test_ac_wp106_two_moves_at_once_leave_no_cycle(shared_api: Api, round_
     under_a = await api.deck("under a", a)
     under_b = await api.deck("under b", b)
 
-    first, second = await one_after_the_other(api, move(api, a, under_b), move(api, b, under_a))
+    first, second = await one_after_the_other(
+        api, DECK_ROWS, move(api, a, under_b), move(api, b, under_a)
+    )
 
     assert (first.status_code, second.status_code) == (200, 422)
     assert problem(second) == (422, "deck_cycle")
@@ -403,7 +388,7 @@ async def test_ac_wp106_a_subdeck_made_during_a_move_gets_the_new_path(
     if not move_first:
         requests.reverse()
 
-    first, second = await one_after_the_other(api, *requests)
+    first, second = await one_after_the_other(api, DECK_ROWS, *requests)
 
     assert sorted([first.status_code, second.status_code]) == [200, 201]
     assert await shape(api) == {"b": (None, 1), "a": ("b", 2), "child": ("a", 3)}
@@ -421,14 +406,55 @@ async def test_ac_wp106_a_change_of_decks_locks_the_user_row_for_no_key_update(
     shared_api: Api, held: str, *, waits: bool
 ) -> None:
     api = shared_api
-    async with api.site.app.state.session_factory() as holder:
-        await holder.execute(text(held))
-        async with asyncio.timeout(30):
-            request = asyncio.ensure_future(api.post(DECKS, {"name": "a"}))
-            while not request.done() and await waiting(api) == 0:
-                pass
-        was_waiting = not request.done()
-        await holder.commit()
+    was_waiting, response = await waits_for(api, held, api.post(DECKS, {"name": "a"}))
 
     assert was_waiting is waits
-    assert (await request).status_code == 201
+    assert response.status_code == 201
+
+
+async def test_ac_wp106_a_deck_is_moved_and_given_a_name_taken_where_it_was(api: Api) -> None:
+    a = await api.deck("a")
+    b = await api.deck("b")
+    p = await api.deck("p")
+
+    response = await api.patch(f"{DECKS}/{a['id']}", {"name": "b", "parent_id": p["id"]})
+
+    assert response.status_code == 200, response.text
+    assert await found(api, "p::b") == [a["id"]]
+    assert await found(api, "b") == [b["id"]]
+    await shape(api)
+
+
+async def test_ac_wp106_a_deck_is_moved_and_leaves_a_name_taken_where_it_goes(api: Api) -> None:
+    a = await api.deck("a")
+    p = await api.deck("p")
+    other = await api.deck("a", p)
+
+    response = await api.patch(f"{DECKS}/{a['id']}", {"name": "c", "parent_id": p["id"]})
+
+    assert response.status_code == 200, response.text
+    assert await found(api, "p::c") == [a["id"]]
+    assert await found(api, "p::a") == [other["id"]]
+    await shape(api)
+
+
+async def test_ac_wp106_a_card_buried_until_today_counts_and_one_reviewed_today_does_not(
+    api: Api,
+) -> None:
+    deck = await api.deck("a")
+    note_type = await api.note_type("Básica")
+    template = note_type["templates"][0]["id"]
+    now: datetime = api.site.clock.now
+    buried = await api.add_note(note_type, ["front", "back"])
+    await api.add_card(buried, deck, template, buried_until=now.date())
+    reviewed = await api.add_note(note_type, ["front", "back"])
+    await api.add_card(
+        reviewed,
+        deck,
+        template,
+        state=2,
+        due=now - timedelta(hours=1),
+        last_review=now - timedelta(hours=2),
+    )
+
+    assert await counts(api, deck) == (1, 0, 0)

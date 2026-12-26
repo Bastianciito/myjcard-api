@@ -2,15 +2,28 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 
 import structlog
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.domain.refusals import Refusal, conflict, invalid
-from app.infra.db.errors import violated_constraint, violated_sqlstate
+from app.infra.db.errors import (
+    violated_constraint,
+    violated_sqlstate,
+    waited_too_long_for_a_lock,
+)
 
 CONFLICTING_SQLSTATES = frozenset({"23001", "23503", "23505"})
 CHECK_VIOLATION = "23514"
 
+DatabaseFailure = DBAPIError
+
 logger = structlog.get_logger()
+
+
+def lock_wait_refusal(error: Exception) -> Refusal | None:
+    if not isinstance(error, DBAPIError) or not waited_too_long_for_a_lock(error):
+        return None
+    logger.info("db.lock_timeout")
+    return conflict("conflict", "Another change is still running: try again.")
 
 
 def _last_resort(sqlstate: str | None) -> Refusal | None:

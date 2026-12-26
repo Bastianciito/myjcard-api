@@ -1,4 +1,5 @@
-from collections.abc import AsyncIterator
+import asyncio
+from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from hashlib import sha256
@@ -9,13 +10,14 @@ import httpx
 from app.infra.db.study_models import CardRow, NoteRow
 from app.infra.repositories.starting_content import add_starting_content
 from fastapi import FastAPI
-from sqlalchemy import insert
+from sqlalchemy import insert, text
 
 from tests.integration.accounts import ORIGIN, Clock, Site, Visitor
 
 PRESETS = "/api/v1/presets"
 DECKS = "/api/v1/decks"
 NOTE_TYPES = "/api/v1/note-types"
+BLOCKED = "SELECT count(*) FROM pg_stat_activity WHERE cardinality(pg_blocking_pids(pid)) > 0"
 
 
 def problem(response: httpx.Response) -> tuple[int, str]:
@@ -128,6 +130,41 @@ class Api:
         note_id = await self.add_note(note_type, values)
         await self.add_card(note_id, deck, note_type["templates"][0]["id"], ord=ord_)
         return note_type, note_id
+
+
+async def waiting(api: Api) -> int:
+    [(blocked,)] = await api.site.rows(BLOCKED)
+    return int(str(blocked))
+
+
+async def one_after_the_other(
+    api: Api, held: str, first: Awaitable[httpx.Response], second: Awaitable[httpx.Response]
+) -> tuple[httpx.Response, httpx.Response]:
+    async with api.site.app.state.session_factory() as holder:
+        await holder.execute(text(held))
+        tasks = []
+        async with asyncio.timeout(30):
+            for number, request in enumerate((first, second), start=1):
+                tasks.append(asyncio.ensure_future(request))
+                while await waiting(api) < number:
+                    assert not tasks[-1].done(), tasks[-1].result().text
+        await holder.commit()
+    one, two = await asyncio.gather(*tasks)
+    return one, two
+
+
+async def waits_for(
+    api: Api, held: str, request: Awaitable[httpx.Response]
+) -> tuple[bool, httpx.Response]:
+    async with api.site.app.state.session_factory() as holder:
+        await holder.execute(text(held))
+        async with asyncio.timeout(30):
+            task = asyncio.ensure_future(request)
+            while not task.done() and await waiting(api) == 0:
+                pass
+        was_waiting = not task.done()
+        await holder.commit()
+    return was_waiting, await task
 
 
 async def add_content(site: Site) -> None:

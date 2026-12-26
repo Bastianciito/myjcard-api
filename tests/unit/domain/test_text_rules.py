@@ -76,3 +76,9 @@ def test_ac_wp106_a_template_is_converted_to_nfc_and_keeps_its_spaces() -> None:
 def test_ac_wp106_a_template_too_long_or_not_storable_is_refused(raw: str) -> None:
     with pytest.raises(ValueError, match=r"characters|text"):
         clean_source(raw)
+
+
+def test_ac_wp106_combining_marks_in_the_middle_of_a_text_are_sorted_in_linear_time() -> None:
+    hostile = "a" + "\u0301\u0316" * 200_000 + "b"
+
+    assert_within_cpu_budget(to_nfc, hostile)

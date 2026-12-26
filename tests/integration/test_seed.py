@@ -2,6 +2,7 @@ import asyncio
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
+from uuid import UUID
 
 import pytest
 from app.domain.auth.passwords import PasswordHash
@@ -9,6 +10,7 @@ from app.infra.db.session import create_session_factory
 from app.services import accounts
 from app.services import seed as seed_service
 from app.services.clock import utc_now
+from app.services.decks import Deck, DeckService
 from app.services.seed import Seeder
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -167,3 +169,33 @@ async def test_ac_wp106_a_seed_that_stopped_half_way_is_finished_by_the_next_run
             text("SELECT (SELECT count(*) FROM app.decks), (SELECT count(*) FROM app.note_types)")
         )
     assert tuple(counted.one()) == (2, 5)
+
+
+@pytest.mark.anyio
+async def test_ac_wp106_a_seed_that_stopped_after_the_first_deck_is_finished_by_the_next_run(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeder = Seeder(session_factory, utc_now)
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    create = DeckService.create
+
+    async def only_first(
+        decks: DeckService,
+        user_id: UUID,
+        name: str,
+        parent_id: UUID | None,
+        preset_id: UUID | None,
+    ) -> Deck:
+        if parent_id is not None:
+            raise ConnectionError
+        return await create(decks, user_id, name, parent_id, preset_id)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(DeckService, "create", only_first)
+        with pytest.raises(ConnectionError):
+            await seeder.run(None)
+
+    assert await seeder.run(None) is True
+    async with session_factory() as session:
+        names = await session.scalars(text("SELECT name::text FROM app.decks ORDER BY name"))
+        assert list(names) == ["Ejemplo", "Japonés"]

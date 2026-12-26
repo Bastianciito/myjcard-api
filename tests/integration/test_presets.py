@@ -6,7 +6,7 @@ import pytest
 from app.domain.starting_content import STARTING_OPTIONS
 from fsrs.scheduler import DEFAULT_PARAMETERS, LOWER_BOUNDS_PARAMETERS, UPPER_BOUNDS_PARAMETERS
 
-from tests.integration.api import DECKS, PRESETS, Api, problem
+from tests.integration.api import DECKS, PRESETS, Api, one_after_the_other, problem
 
 pytestmark = pytest.mark.anyio
 
@@ -107,6 +107,14 @@ async def test_ac_wp106_a_change_with_another_etag_is_refused(api: Api, sent: st
 
     assert problem(response) == (412, "precondition_failed")
     assert await stored(api) == before
+
+
+async def test_ac_wp106_a_star_among_other_tags_of_if_match_matches_nothing(api: Api) -> None:
+    preset = await default_preset(api)
+
+    response = await api.patch(f"{PRESETS}/{preset['id']}", {"name": "b"}, '"9", *')
+
+    assert problem(response) == (412, "precondition_failed")
 
 
 async def test_ac_wp106_a_change_needs_if_match_and_accepts_a_list_or_any(api: Api) -> None:
@@ -348,3 +356,20 @@ async def test_ac_wp106_an_unknown_key_is_named_in_the_answer_and_not_in_the_log
 async def test_ac_wp106_a_preset_that_does_not_exist_is_not_found(api: Api, path: str) -> None:
     assert problem(await api.patch(path, {"name": "x"})) == (404, "preset_not_found")
     assert problem(await api.delete(path)) == (404, "preset_not_found")
+
+
+async def test_ac_wp106_two_changes_of_a_preset_with_one_etag_do_not_lose_either(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    preset = await api.created(PRESETS, {"name": "a"})
+    path = f"{PRESETS}/{preset['id']}"
+
+    first, second = await one_after_the_other(
+        api,
+        "SELECT 1 FROM app.deck_presets FOR UPDATE",
+        api.patch(path, {"name": "b"}, preset["version"]),
+        api.patch(path, {"name": "c"}, preset["version"]),
+    )
+
+    assert (first.status_code, second.status_code) == (200, 412)

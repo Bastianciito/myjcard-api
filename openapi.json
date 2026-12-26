@@ -1107,7 +1107,7 @@
   "paths": {
     "/api/v1/auth/login": {
       "post": {
-        "description": "Sets the `__Host-session` cookie. Needs the `Origin` of the site, but no CSRF token. Errors: 401 `invalid_credentials`, 403 `origin_rejected`, 413 `content_too_large`, 422 `validation_error`, 429 `rate_limited` with `Retry-After`.",
+        "description": "Sets the `__Host-session` cookie. Needs the `Origin` of the site, but no CSRF token. Errors: 401 `invalid_credentials`, 403 `origin_rejected`, 409 `conflict`, 413 `content_too_large`, 422 `validation_error`, 429 `rate_limited` with `Retry-After`.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -1150,6 +1150,16 @@
             },
             "description": "Forbidden"
           },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
           "413": {
             "content": {
               "application/problem+json": {
@@ -1189,7 +1199,7 @@
     },
     "/api/v1/auth/logout": {
       "post": {
-        "description": "Deletes the session and its cookie. Needs the `Origin` of the site and `X-CSRF-Token`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `origin_rejected`, `csrf_invalid` or, with a personal token, `insufficient_scope`.",
+        "description": "Deletes the session and its cookie. Needs the `Origin` of the site and `X-CSRF-Token`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `origin_rejected`, `csrf_invalid` or, with a personal token, `insufficient_scope`, 409 `conflict`.",
         "operationId": "logout_api_v1_auth_logout_post",
         "responses": {
           "204": {
@@ -1224,6 +1234,16 @@
               }
             },
             "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
           }
         },
         "summary": "Close the web session",
@@ -1499,7 +1519,7 @@
     },
     "/api/v1/decks/{deck_id}": {
       "delete": {
-        "description": "Only when none of them has cards. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, 409 `deck_not_empty`, 422 `validation_error`.",
+        "description": "Only when none of them has cards. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, 409 `deck_not_empty` or `conflict`, 422 `validation_error`.",
         "operationId": "delete_deck_api_v1_decks__deck_id__delete",
         "parameters": [
           {
@@ -2027,7 +2047,7 @@
         ]
       },
       "post": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken`, 413 `content_too_large`, 422 `validation_error`, `invalid_field_name`, `duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, `card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `invalid_field_name`, `duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, `card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "create_note_type_api_v1_note_types_post",
         "requestBody": {
           "content": {
@@ -2128,7 +2148,7 @@
     },
     "/api/v1/note-types/{note_type_id}": {
       "delete": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, 409 `note_type_in_use`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, 409 `note_type_in_use` or `conflict`, 422 `validation_error`.",
         "operationId": "delete_note_type_api_v1_note_types__note_type_id__delete",
         "parameters": [
           {
@@ -2308,7 +2328,7 @@
         ]
       },
       "patch": {
-        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use` or `duplicates_exist`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` and `too_many_cards`.",
+        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, `duplicates_exist` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` and `too_many_cards`.",
         "operationId": "change_note_type_api_v1_note_types__note_type_id__patch",
         "parameters": [
           {
@@ -2548,7 +2568,7 @@
         ]
       },
       "post": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `preset_name_taken`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 409 `preset_name_taken` or `conflict`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
         "operationId": "create_preset_api_v1_presets_post",
         "requestBody": {
           "content": {
@@ -2649,7 +2669,7 @@
     },
     "/api/v1/presets/{preset_id}": {
       "delete": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `default_preset` or `preset_in_use`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `conflict`, `default_preset` or `preset_in_use`, 422 `validation_error`.",
         "operationId": "delete_preset_api_v1_presets__preset_id__delete",
         "parameters": [
           {
@@ -2736,7 +2756,7 @@
         ]
       },
       "patch": {
-        "description": "Only what is sent changes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `preset_name_taken`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
+        "description": "Only what is sent changes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `preset_not_found`, 409 `preset_name_taken` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error` or `algorithm_not_available`.",
         "operationId": "change_preset_api_v1_presets__preset_id__patch",
         "parameters": [
           {

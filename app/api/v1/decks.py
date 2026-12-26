@@ -208,7 +208,8 @@ async def change_deck(  # noqa: PLR0913, PLR0917
     description=(
         "Only when none of them has cards. "
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
-        "`origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, 409 `deck_not_empty`, "
+        "`origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, "
+        "409 `deck_not_empty` or `conflict`, "
         "422 `validation_error`."
     ),
     responses=resource_responses(400, 401, 403, 404, 409, 422),

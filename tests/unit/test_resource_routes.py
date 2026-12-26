@@ -137,3 +137,19 @@ def test_ac_wp106_every_field_of_an_answer_is_required_in_the_contract() -> None
 def test_ac_wp106_the_options_of_a_new_preset_are_the_ones_of_the_starting_preset() -> None:
     assert PresetOptionsInput().model_dump(mode="json") == dict(STARTING_OPTIONS)
     assert set(PresetOptions.model_fields) == set(STARTING_OPTIONS)
+
+
+def test_ac_wp106_every_write_declares_the_conflict_of_a_lock_that_takes_too_long() -> None:
+    contract = json.loads(render_openapi())
+    writes = {
+        (method, path): operation
+        for path, item in contract["paths"].items()
+        for method, operation in item.items()
+        if method != "get"
+    }
+
+    assert writes
+    for route, operation in writes.items():
+        schema = operation["responses"]["409"]["content"]["application/problem+json"]["schema"]
+        assert schema == {"$ref": "#/components/schemas/Problem"}, route
+        assert "`conflict`" in operation["description"], route

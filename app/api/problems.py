@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 
 from app.api.context import current_request_id
 from app.domain.refusals import Refusal, RefusalKind
+from app.services.refusing import DatabaseFailure, lock_wait_refusal
 
 PROBLEM_MEDIA_TYPE = "application/problem+json"
 MAX_LOGGED_ERRORS = 20
@@ -201,7 +202,15 @@ async def _refusal(_: Request, error: Exception) -> ProblemResponse:
     )
 
 
+async def _database_error(_: Request, error: Exception) -> ProblemResponse:
+    refusal = lock_wait_refusal(error)
+    if refusal is None:
+        raise error
+    return await _refusal(_, refusal)
+
+
 def install_problem_handlers(app: FastAPI) -> None:
+    app.add_exception_handler(DatabaseFailure, _database_error)
     app.add_exception_handler(Refusal, _refusal)
     app.add_exception_handler(HTTPException, _http_exception)
     app.add_exception_handler(RequestValidationError, _validation_error)

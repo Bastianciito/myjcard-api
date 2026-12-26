@@ -154,7 +154,7 @@ async def list_note_types(
     summary="Create a note type",
     description=(
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
-        "`origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken`, "
+        "`origin_rejected` or `csrf_invalid`, 409 `note_type_name_taken` or `conflict`, "
         "413 `content_too_large`, 422 `validation_error`, `invalid_field_name`, "
         "`duplicate_field_name`, `cloze_one_template`, `cloze_missing`, `cloze_not_allowed`, "
         "`card_too_large`, `template_unclosed_tag`, `template_invalid_tag`, "
@@ -209,8 +209,9 @@ async def get_note_type(
         "their number and order, so every one is sent with its `id`. "
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
         "`origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or "
-        "`template_not_found`, 409 `note_type_name_taken`, `note_type_in_use` or "
-        "`duplicates_exist`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when "
+        "`template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, "
+        "`duplicates_exist` or `conflict`, 412 `precondition_failed`, "
+        "413 `content_too_large`, 422 as when "
         "creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` "
         "and `too_many_cards`."
     ),
@@ -258,7 +259,8 @@ async def change_note_type(  # noqa: PLR0913, PLR0917
     summary="Delete a note type",
     description=(
         "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
-        "`origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, 409 `note_type_in_use`, "
+        "`origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, "
+        "409 `note_type_in_use` or `conflict`, "
         "422 `validation_error`."
     ),
     responses=resource_responses(400, 401, 403, 404, 409, 422),

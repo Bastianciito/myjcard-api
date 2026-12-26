@@ -2,14 +2,23 @@ import asyncio
 import json
 import threading
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from app.domain.note_type_rules import check_existing_cards
 from app.domain.starting_content import STARTING_NOTE_TYPES
 from app.services import note_types
+from fsrs.scheduler import DEFAULT_PARAMETERS
 
-from tests.integration.api import DECKS, NOTE_TYPES, Api, problem
+from tests.integration.api import (
+    DECKS,
+    NOTE_TYPES,
+    PRESETS,
+    Api,
+    one_after_the_other,
+    problem,
+    waits_for,
+)
 
 pytestmark = pytest.mark.anyio
 
@@ -461,3 +470,67 @@ async def test_ac_wp106_a_note_type_that_does_not_exist_is_not_found(api: Api) -
     assert problem(await api.patch(path, {"name": "x"})) == (404, "note_type_not_found")
     assert problem(await api.delete(path)) == (404, "note_type_not_found")
     assert problem(await api.get(f"{DECKS}/{uuid4()}")) == (404, "deck_not_found")
+
+
+async def test_ac_wp106_two_changes_of_a_note_type_with_one_etag_do_not_lose_either(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    note_type = await api.note_type("Básica")
+
+    first, second = await one_after_the_other(
+        api,
+        "SELECT 1 FROM app.note_types FOR UPDATE",
+        api.patch(path_of(note_type), {"css": "a {}"}, note_type["version"]),
+        api.patch(path_of(note_type), {"css": "b {}"}, note_type["version"]),
+    )
+
+    assert (first.status_code, second.status_code) == (200, 412)
+
+
+async def test_ac_wp106_a_change_of_a_note_type_waits_for_a_note_that_is_being_saved(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    note_type = await api.note_type("Básica")
+
+    was_waiting, response = await waits_for(
+        api,
+        "SELECT 1 FROM app.note_types FOR KEY SHARE",
+        api.patch(path_of(note_type), {"css": "a {}"}),
+    )
+
+    assert was_waiting
+    assert response.status_code == 200
+
+
+async def test_ac_wp106_every_id_that_the_api_makes_is_a_uuid_of_version_7(api: Api) -> None:
+    preset = await api.created(PRESETS, {"name": "a", "fsrs_params": list(DEFAULT_PARAMETERS)})
+    deck = await api.created(DECKS, {"name": "a", "preset_id": preset["id"]})
+    body = {
+        "name": "made",
+        "kind": "standard",
+        "fields": [{"name": "Front"}],
+        "templates": [{"name": "one", "front": "{{Front}}", "back": "x"}],
+    }
+    note_type = await api.created(NOTE_TYPES, body)
+    grown = await api.patch(
+        path_of(note_type),
+        {
+            "fields": [*note_type["fields"], {"name": "Back"}],
+            "templates": [
+                *note_type["templates"],
+                {"name": "two", "front": "{{Back}}", "back": "y"},
+            ],
+        },
+    )
+    assert grown.status_code == 200, grown.text
+    [(parameters,)] = await api.site.rows(
+        "SELECT active_param_set_id FROM app.deck_presets WHERE name = 'a'"
+    )
+
+    made = [preset, deck, note_type, *grown.json()["fields"], *grown.json()["templates"]]
+    ids = [UUID(item["id"]) for item in made] + [UUID(str(parameters))]
+
+    assert len(set(ids)) == 8
+    assert {identifier.version for identifier in ids} == {7}
