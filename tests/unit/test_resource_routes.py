@@ -19,6 +19,7 @@ RESOURCES = (
     "/api/v1/note-types",
     "/api/v1/notes",
     "/api/v1/cards",
+    "/api/v1/study",
 )
 SCOPES = {
     ("GET", "/api/v1/decks"): Scope.DECKS_READ,
@@ -43,6 +44,9 @@ SCOPES = {
     ("PATCH", "/api/v1/notes/{note_id}"): Scope.NOTES_WRITE,
     ("DELETE", "/api/v1/notes/{note_id}"): Scope.NOTES_WRITE,
     ("PATCH", "/api/v1/cards/{card_id}"): Scope.NOTES_WRITE,
+    ("GET", "/api/v1/study/decks/{deck_id}/next"): Scope.STUDY_WRITE,
+    ("POST", "/api/v1/study/reviews"): Scope.STUDY_WRITE,
+    ("POST", "/api/v1/study/undo"): Scope.STUDY_WRITE,
 }
 
 
