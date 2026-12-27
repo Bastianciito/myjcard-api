@@ -415,7 +415,7 @@ async def test_ac_wp107_the_cards_of_a_note_are_rendered_outside_the_event_loop(
 
     def held(*arguments: Any) -> Any:
         started.set()
-        waited.append(finish.wait(timeout=10))
+        waited.append(finish.wait(timeout=60))
         return plan_cards(*arguments)
 
     monkeypatch.setattr(note_service, "plan_cards", held)
@@ -510,7 +510,7 @@ async def test_ac_wp107_a_deck_deleted_while_the_note_is_rendered_is_not_found(
 
     def held(*arguments: Any) -> Any:
         started.set()
-        assert finish.wait(timeout=10)
+        assert finish.wait(timeout=60)
         return plan_cards(*arguments)
 
     monkeypatch.setattr(note_service, "plan_cards", held)
@@ -743,3 +743,27 @@ async def test_ac_wp107_a_card_added_as_the_first_one_is_deleted_goes_to_its_dec
 
     cards = response.json()["cards"]
     assert [(card["ord"], card["deck_id"]) for card in cards] == [(2, two["id"]), (3, one["id"])]
+
+
+async def test_ac_wp107_a_new_note_is_cleaned_and_summed_up_off_the_event_loop(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deck = await api.deck("deck")
+    threads: dict[str, int] = {}
+
+    def watched(name: str) -> Callable[..., Any]:
+        real = getattr(note_service, name)
+
+        def call(*arguments: Any) -> Any:
+            threads[name] = threading.get_ident()
+            return real(*arguments)
+
+        return call
+
+    for name in ("clean_tags", "plan_cards", "sort_text", "checksum"):
+        monkeypatch.setattr(note_service, name, watched(name))
+
+    await create(api, deck, basic("a", tags=["x"]))
+
+    assert sorted(threads) == ["checksum", "clean_tags", "plan_cards", "sort_text"]
+    assert threading.get_ident() not in threads.values()

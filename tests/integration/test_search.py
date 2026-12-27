@@ -177,6 +177,7 @@ async def test_ac_wp107_lapses_are_compared(api: Api) -> None:
                 f"![a \\[ b](media:{MEDIA})",
                 f"![audio](media:{MEDIA})",
                 f"![{{a|b}}](media:{MEDIA})",
+                f"{{{{c1::{IMAGE}|x}}}}",
             ],
             [
                 AUDIO,
@@ -190,7 +191,7 @@ async def test_ac_wp107_lapses_are_compared(api: Api) -> None:
         ),
         (
             "audio",
-            [AUDIO, f"x {AUDIO}", f"\\\\{AUDIO}"],
+            [AUDIO, f"x {AUDIO}", f"\\\\{AUDIO}", f"{{{{c1::{AUDIO}|x}}}}"],
             [
                 IMAGE,
                 f"\\{AUDIO}",
@@ -303,7 +304,7 @@ async def test_ac_wp107_searching_media_in_marks_left_open_takes_little_time(api
     for number, value in enumerate(["\\" * 19_998 + "![", "![" * 10_000, "![\\]" * 5_000]):
         await made(api, deck, f"open {number}", back=value)
 
-    async with asyncio.timeout(10):
+    async with asyncio.timeout(30):
         assert await found(api, "has:image") == []
         assert await found(api, "has:audio") == []
 

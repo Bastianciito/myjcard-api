@@ -12,7 +12,7 @@ from app.services import accounts
 from app.services import seed as seed_service
 from app.services.clock import utc_now
 from app.services.decks import Deck, DeckService
-from app.services.notes import store_note
+from app.services.notes import prepare_note, store_note
 from app.services.seed import Seeder, SeedError
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -323,4 +323,23 @@ async def test_ac_wp107_a_seed_whose_note_type_changed_says_so(
         )
 
     with pytest.raises(SeedError, match="Básica"):
+        await Seeder(session_factory, utc_now).run(None)
+
+
+@pytest.mark.anyio
+async def test_ac_wp107_a_seed_says_that_a_note_type_changed_while_it_ran(
+    session_factory: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await accounts.create_user(session_factory, utc_now, "someone", "UTC", PLANTED)
+    prepare = prepare_note
+
+    async def then_the_type_changes(*arguments: Any) -> Any:
+        prepared = await prepare(*arguments)
+        async with session_factory.begin() as session:
+            await session.execute(text("UPDATE app.note_types SET version = version + 1"))
+        return prepared
+
+    monkeypatch.setattr(seed_service, "prepare_note", then_the_type_changes)
+
+    with pytest.raises(SeedError, match="changed while the seed ran"):
         await Seeder(session_factory, utc_now).run(None)
