@@ -16,6 +16,7 @@ from tests.integration.accounts import planted_hash
 from tests.integration.api import DECKS, NOTE_TYPES, PRESETS, Api, problem, signed_in
 from tests.integration.conftest import DatabaseServer, rolled_back_sessions
 from tests.integration.notes import CARDS, NOTES
+from tests.integration.study import REVIEWS, UNDO
 
 pytestmark = pytest.mark.anyio
 
@@ -240,3 +241,66 @@ async def test_ac_wp107_a_search_shows_nothing_of_another_user(strangers: Strang
     for query in ("", "Theirs", "deck:Theirs", "is:new", "note:Básica", "-is:due"):
         response = await api.get(NOTES, q=query)
         assert response.json()["items"] == [], query
+
+
+THEIR_CARD = (
+    "INSERT INTO app.cards (note_id, deck_id, template_id, new_position) "
+    "SELECT n.id, :deck, t.id, 0 FROM app.notes n "
+    "JOIN app.note_type_templates t ON t.note_type_id = n.note_type_id AND t.ord = 0 "
+    "WHERE n.id = :note"
+)
+
+
+async def test_wp108_ac_another_users_deck_card_and_answers_are_unknown(
+    strangers: Strangers,
+) -> None:
+    api = strangers.api
+    note = uuid4()
+    await api.site.change(
+        "INSERT INTO app.notes (id, user_id, note_type_id, allow_duplicates, fields, "
+        "sort_field, checksum) SELECT :id, user_id, id, false, '{}', 'x', sha256('x') "
+        "FROM app.note_types WHERE id = :type",
+        id=note,
+        type=UUID(strangers.note_type),
+    )
+    await api.site.change(THEIR_CARD, deck=UUID(strangers.deck), note=note)
+    [(card,)] = await api.site.rows(f"SELECT id FROM app.cards WHERE note_id = '{note}'")
+    await api.site.change(
+        "UPDATE app.cards SET state = 2, due = now(), last_review = '2026-12-25 12:00+00', "
+        "stability = 1, difficulty = 5 WHERE id = :id",
+        id=card,
+    )
+    review_id = uuid4()
+    await api.site.change(
+        "INSERT INTO app.review_logs (user_id, card_id, client_review_id, rating, "
+        "state_before, snapshot_before, reviewed_at, duration_ms) SELECT user_id, :card, "
+        ":review, 3, 0, '{}', '2026-12-25 12:00+00', 1 FROM app.notes WHERE id = :note",
+        card=card,
+        review=review_id,
+        note=note,
+    )
+    unknown = str(uuid4())
+
+    def body(card_id: str, **more: str) -> dict[str, object]:
+        return {
+            "card_id": card_id,
+            "card_version": 1,
+            "rating": 3,
+            "client_review_id": str(review_id),
+            "duration_ms": 1,
+        } | more
+
+    for deck in (strangers.deck, unknown):
+        assert answer(await api.get(f"/api/v1/study/decks/{deck}/next"))[:2] == (
+            404,
+            "deck_not_found",
+        )
+        assert problem(await api.post(UNDO, {"deck_id": deck})) == (404, "deck_not_found")
+        assert problem(await api.post(REVIEWS, body(str(card), deck_id=deck))) == (
+            404,
+            "deck_not_found",
+        )
+    theirs_answer = answer(await api.post(REVIEWS, body(str(card))))
+    assert theirs_answer == answer(await api.post(REVIEWS, body(unknown)))
+    assert theirs_answer[:2] == (404, "card_not_found")
+    assert problem(await api.post(UNDO, {})) == (409, "nothing_to_undo")

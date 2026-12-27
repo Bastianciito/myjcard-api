@@ -111,9 +111,16 @@ async def paused(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Pause]:
 
 
 async def test_ac_wp107_other_requests_keep_working_while_40000_notes_are_checked(
-    studied: Studied,
+    studied: Studied, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     api = studied.api
+    on_the_loop: list[bool] = []
+
+    def watched(*arguments: Any) -> None:
+        on_the_loop.append(threading.current_thread() is threading.main_thread())
+        check_existing_cards(*arguments)
+
+    monkeypatch.setattr(note_types, "check_existing_cards", watched)
     await api.site.change(INSERT_NOTES, count=MANY)
     await api.site.change(INSERT_CARDS)
     change = studied.patch(studied.change())
@@ -133,6 +140,7 @@ async def test_ac_wp107_other_requests_keep_working_while_40000_notes_are_checke
     assert response.status_code == 200, response.text
     assert saved >= 3
     assert max(answered) < 30
+    assert set(on_the_loop) == {False}
     assert await studied.stored() == ("{{Back}}", 2)
 
 
