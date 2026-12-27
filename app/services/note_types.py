@@ -1,7 +1,9 @@
 import asyncio
-from collections.abc import Iterator, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
+from contextlib import AbstractAsyncContextManager, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime
+from time import monotonic
 from uuid import UUID
 
 import structlog
@@ -17,10 +19,11 @@ from app.domain.note_type_rules import (
 from app.domain.refusals import Precondition, Refusal, conflict, invalid, not_found
 from app.domain.starting_content import NoteKind
 from app.infra.db.study_models import NoteTypeFieldRow, NoteTypeRow, NoteTypeTemplateRow
-from app.infra.repositories.note_types import NoteTypes
+from app.infra.repositories.note_types import NoteTypes, StoredNote
 from app.services.refusing import refusing
 
 NOTES_PER_BATCH = 50
+CHECK_SECONDS = 60.0
 
 logger = structlog.get_logger()
 
@@ -242,33 +245,92 @@ def _templates_after(
     ]
 
 
-async def _check_notes(
-    repository: NoteTypes,
-    before: NoteType,
-    fields: Sequence[Field],
-    templates: Sequence[Template],
-) -> None:
+async def _expected(
+    repository: NoteTypes, note_type_id: UUID, expected: Precondition, *, lock: bool = False
+) -> tuple[NoteTypeRow, NoteType]:
+    row = await repository.get(note_type_id, lock=lock)
+    if row is None:
+        raise note_type_not_found()
+    expected.check(row.version)
+    [before] = await _complete(repository, [row])
+    return row, before
+
+
+async def _parts_after(
+    repository: NoteTypes, before: NoteType, changes: NoteTypeChanges
+) -> tuple[list[Field], list[Template]]:
+    new_ids = await _ids_for_new(repository, changes.fields, changes.templates)
+    fields = _fields_after(before.fields, changes.fields, new_ids)
+    templates = _templates_after(before.templates, changes.templates, new_ids)
+    return fields, templates
+
+
+def _check_shape(before: NoteType, fields: Sequence[Field], templates: Sequence[Template]) -> None:
+    if _shape(fields, templates) != _shape(before.fields, before.templates):
+        raise _in_use()
+
+
+def _changed_templates(
+    before: NoteType, fields: Sequence[Field], templates: Sequence[Template]
+) -> dict[UUID, TemplateSource]:
     old = {item.id: (item.front, item.back) for item in before.templates}
     renamed = [field.name for field in fields] != [field.name for field in before.fields]
-    changed = {
+    return {
         item.id: TemplateSource(item.front, item.back)
         for item in templates
         if renamed or (item.front, item.back) != old[item.id]
     }
-    if not changed:
-        return
-    after: UUID | None = None
-    while batch := await repository.notes_after(before.id, after, NOTES_PER_BATCH):
-        cards = await repository.cards_of([note_id for note_id, _ in batch])
-        samples = [
-            NoteSample(
-                {field.name: values.get(str(field.id), "") for field in fields},
-                cards.get(note_id, {}),
+
+
+type Reading = Callable[[], AbstractAsyncContextManager[NoteTypes]]
+
+
+class _TemplateCheck:
+    def __init__(
+        self, before: NoteType, fields: Sequence[Field], templates: Sequence[Template]
+    ) -> None:
+        self.parts = (before.fields, before.templates)
+        self._kind = NoteKind(before.kind)
+        self._fields = fields
+        self._changed = _changed_templates(before, fields, templates)
+        self._deadline = monotonic() + CHECK_SECONDS
+        self._checked: dict[UUID, int] = {}
+
+    @property
+    def is_needed(self) -> bool:
+        return bool(self._changed)
+
+    def within_time(self) -> None:
+        if monotonic() > self._deadline:
+            raise invalid(
+                "note_type_too_large",
+                f"Checking the notes of this type takes over {CHECK_SECONDS:.0f} s.",
             )
-            for note_id, values in batch
+
+    async def run(self, note_type_id: UUID, reading: "Reading") -> None:
+        async with reading() as repository:
+            versions = await repository.note_versions(note_type_id)
+        pending = [
+            note_id
+            for note_id, version in versions.items()
+            if self._checked.get(note_id) != version
         ]
-        await asyncio.to_thread(check_existing_cards, NoteKind(before.kind), changed, samples)
-        after = batch[-1][0]
+        for start in range(0, len(pending), NOTES_PER_BATCH):
+            self.within_time()
+            async with reading() as repository:
+                notes = await repository.notes_with_cards(pending[start : start + NOTES_PER_BATCH])
+            await asyncio.to_thread(self._try, notes)
+
+    def _try(self, notes: Sequence[StoredNote]) -> None:
+        samples = (
+            NoteSample(
+                {field.name: note.fields.get(str(field.id), "") for field in self._fields},
+                note.cards,
+            )
+            for note in notes
+        )
+        check_existing_cards(self._kind, self._changed, samples, self.within_time)
+        self._checked.update({note.id: note.version for note in notes})
 
 
 async def _rewrite(
@@ -300,6 +362,7 @@ def _shape(fields: Sequence[Field], templates: Sequence[Template]) -> tuple[list
 @dataclass(frozen=True, slots=True)
 class NoteTypeService:
     sessions: async_sessionmaker[AsyncSession]
+    checking: set[UUID]
 
     async def page(self, user_id: UUID, after: UUID | None, size: int) -> list[NoteTypeSummary]:
         async with self.sessions() as session:
@@ -345,26 +408,24 @@ class NoteTypeService:
     async def change(
         self, user_id: UUID, note_type_id: UUID, expected: Precondition, changes: NoteTypeChanges
     ) -> NoteType:
-        with refusing(REFUSALS):
-            async with self.sessions.begin() as session:
-                repository = NoteTypes(session, user_id)
-                row = await repository.get(note_type_id, lock=True)
-                if row is None:
-                    raise note_type_not_found()
-                expected.check(row.version)
-                [before] = await _complete(repository, [row])
-                new_ids = await _ids_for_new(repository, changes.fields, changes.templates)
-                fields = _fields_after(before.fields, changes.fields, new_ids)
-                templates = _templates_after(before.templates, changes.templates, new_ids)
-                if changes.fields is not None or changes.templates is not None:
-                    await self._replace_parts(repository, before, fields, templates)
-                if changes.name is not None:
-                    row.name = changes.name
-                if changes.css is not None:
-                    row.css = changes.css
-                if changes.allow_duplicates is not None:
-                    row.allow_duplicates = changes.allow_duplicates
-                row.version += 1
+        check = await self._check_needed(user_id, note_type_id, expected, changes)
+        async with self._one_check_of(user_id, check):
+            if check is not None:
+                await check.run(note_type_id, lambda: self._reading(user_id))
+            with refusing(REFUSALS):
+                async with self.sessions.begin() as session:
+                    repository = NoteTypes(session, user_id)
+                    row, before = await _expected(repository, note_type_id, expected, lock=True)
+                    fields, templates = await _parts_after(repository, before, changes)
+                    if changes.fields is not None or changes.templates is not None:
+                        await self._replace_parts(repository, before, fields, templates, check)
+                    if changes.name is not None:
+                        row.name = changes.name
+                    if changes.css is not None:
+                        row.css = changes.css
+                    if changes.allow_duplicates is not None:
+                        row.allow_duplicates = changes.allow_duplicates
+                    row.version += 1
         logger.info("note_type.changed")
         return _described(row, fields, templates)
 
@@ -378,16 +439,56 @@ class NoteTypeService:
                 await session.delete(row)
         logger.info("note_type.deleted")
 
+    async def _check_needed(
+        self, user_id: UUID, note_type_id: UUID, expected: Precondition, changes: NoteTypeChanges
+    ) -> _TemplateCheck | None:
+        if changes.fields is None and changes.templates is None:
+            return None
+        async with self.sessions() as session:
+            repository = NoteTypes(session, user_id)
+            _, before = await _expected(repository, note_type_id, expected)
+            fields, templates = await _parts_after(repository, before, changes)
+            await _check(before.kind, fields, templates)
+            if not await repository.has_notes(before.id):
+                return None
+        _check_shape(before, fields, templates)
+        check = _TemplateCheck(before, fields, templates)
+        return check if check.is_needed else None
+
+    @asynccontextmanager
+    async def _one_check_of(
+        self, user_id: UUID, check: _TemplateCheck | None
+    ) -> AsyncIterator[None]:
+        if check is None:
+            yield
+            return
+        if user_id in self.checking:
+            raise conflict("conflict", "Another check of a template change is still running.")
+        self.checking.add(user_id)
+        try:
+            yield
+        finally:
+            self.checking.discard(user_id)
+
+    @asynccontextmanager
+    async def _reading(self, user_id: UUID) -> AsyncIterator[NoteTypes]:
+        async with self.sessions() as session:
+            yield NoteTypes(session, user_id)
+
     async def _replace_parts(
         self,
         repository: NoteTypes,
         before: NoteType,
         fields: Sequence[Field],
         templates: Sequence[Template],
+        check: _TemplateCheck | None,
     ) -> None:
         await _check(before.kind, fields, templates)
         if await repository.has_notes(before.id):
-            if _shape(fields, templates) != _shape(before.fields, before.templates):
-                raise _in_use()
-            await _check_notes(repository, before, fields, templates)
+            _check_shape(before, fields, templates)
+            check = check or _TemplateCheck(before, fields, templates)
+            if check.parts != (before.fields, before.templates):
+                raise conflict("conflict", "The note type changed: try again.")
+            if check.is_needed:
+                await check.run(before.id, lambda: nullcontext(repository))
         await _rewrite(repository, before, fields, templates)

@@ -1,4 +1,4 @@
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -99,13 +99,22 @@ def check_definition(
         _check_template(kind, position, source, blank)
 
 
+def too_many_cards() -> Refusal:
+    return invalid("too_many_cards", f"A note gives at most {MAX_NOTE_CARDS} cards.")
+
+
 def _emptied() -> Refusal:
     return invalid(
         "template_empties_card", "The change would leave an existing card with an empty front."
     )
 
 
-def _check_note(kind: NoteKind, templates: Mapping[UUID, CardTemplate], note: NoteSample) -> None:
+def _check_note(
+    kind: NoteKind,
+    templates: Mapping[UUID, CardTemplate],
+    note: NoteSample,
+    before_each_card: Callable[[], None],
+) -> None:
     fields = NoteFields(note.values)
     for template_id, template in templates.items():
         cards = NoteCards(template, fields)
@@ -113,8 +122,9 @@ def _check_note(kind: NoteKind, templates: Mapping[UUID, CardTemplate], note: No
         if kind is NoteKind.CLOZE:
             numbers = cards.cloze_numbers()
             if len(numbers) > MAX_NOTE_CARDS:
-                raise invalid("too_many_cards", f"A note gives at most {MAX_NOTE_CARDS} cards.")
+                raise too_many_cards()
         for number in note.cards.get(template_id, ()):
+            before_each_card()
             if kind is NoteKind.CLOZE and number not in numbers:
                 raise _emptied()
             if not cards.render(number if kind is NoteKind.CLOZE else None).exists:
@@ -122,7 +132,10 @@ def _check_note(kind: NoteKind, templates: Mapping[UUID, CardTemplate], note: No
 
 
 def check_existing_cards(
-    kind: NoteKind, templates: Mapping[UUID, TemplateSource], notes: Iterable[NoteSample]
+    kind: NoteKind,
+    templates: Mapping[UUID, TemplateSource],
+    notes: Iterable[NoteSample],
+    before_each_card: Callable[[], None] = lambda: None,
 ) -> None:
     parsed = {
         template_id: CardTemplate.parse(source.front, source.back)
@@ -130,6 +143,6 @@ def check_existing_cards(
     }
     try:
         for note in notes:
-            _check_note(kind, parsed, note)
+            _check_note(kind, parsed, note, before_each_card)
     except CardLimitError as error:
         raise invalid(error.code.value, "The change takes a card over its size limit.") from None

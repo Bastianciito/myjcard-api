@@ -18,6 +18,8 @@ MAX_LOGGED_ERRORS = 20
 MAX_LOGGED_LOCATION_PARTS = 8
 MAX_LOGGED_PART_CHARS = 64
 LONG_PART = "[TRUNCATED]"
+MAP_OF_SENT_NAMES = "fields"
+SENT_NAME = "[NAME]"
 NOT_STORED = {"Cache-Control": "no-store"}
 SCHEMA_REF = "#/components/schemas/{model}"
 STATUS_CODES = {
@@ -164,10 +166,15 @@ def _field_error(detail: Mapping[str, Any]) -> FieldError:
 
 def _logged_location(error: FieldError) -> list[str | int]:
     location = error.loc[:-1] if error.type == "extra_forbidden" else error.loc
-    return [
-        LONG_PART if isinstance(part, str) and len(part) > MAX_LOGGED_PART_CHARS else part
-        for part in location[:MAX_LOGGED_LOCATION_PARTS]
-    ]
+    logged: list[str | int] = []
+    for before, part in zip([None, *location], location[:MAX_LOGGED_LOCATION_PARTS], strict=False):
+        if isinstance(part, str) and before == MAP_OF_SENT_NAMES:
+            logged.append(SENT_NAME)
+        elif isinstance(part, str) and len(part) > MAX_LOGGED_PART_CHARS:
+            logged.append(LONG_PART)
+        else:
+            logged.append(part)
+    return logged
 
 
 async def _validation_error(_: Request, error: Exception) -> ProblemResponse:

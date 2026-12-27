@@ -14,6 +14,7 @@ from app.services.auth import AuthService, CurrentUser
 SESSION_COOKIE = "__Host-session"
 CSRF_HEADER = "X-CSRF-Token"
 SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+OTHER_SITES = frozenset({"cross-site", "same-site"})
 COOKIE_SPACES = b" \t"
 
 
@@ -64,6 +65,11 @@ def check_origin(request: Request) -> None:
         raise ProblemError(403, "origin_rejected", "The request does not come from the site.")
 
 
+def _check_reading_site(request: Request) -> None:
+    if not OTHER_SITES.isdisjoint(request.headers.getlist("sec-fetch-site")):
+        raise ProblemError(403, "origin_rejected", "The request does not come from the site.")
+
+
 def _check_csrf_token(request: Request, session_id: str) -> None:
     tokens = request.headers.getlist(CSRF_HEADER)
     if len(tokens) != 1 or not is_csrf_token(session_id, tokens[0].encode("latin-1")):
@@ -81,6 +87,8 @@ async def authenticate(request: Request) -> Access:
         raise ProblemError(
             400, "ambiguous_credentials", "Send the session cookie or a token, not both."
         )
+    if request.method in SAFE_METHODS and not has_token and _session_cookies(request):
+        _check_reading_site(request)
     session_id = None if has_token else session_cookie(request)
     user = None if session_id is None else await auth_service(request).current_user(session_id)
     if session_id is None or user is None:

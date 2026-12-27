@@ -1,5 +1,7 @@
 import re
 from collections.abc import Iterator, Sequence
+from contextlib import suppress
+from contextvars import ContextVar
 from typing import TypeIs
 
 from fastapi.exceptions import ValidationException
@@ -8,6 +10,11 @@ from pydantic import ValidationError
 from app.infra.observability.sensitive_names import REDACTED, TRUNCATED
 
 DATABASE_PACKAGES = frozenset({"asyncpg", "sqlalchemy"})
+OWN_PACKAGE = "app"
+HIDDEN_MARK = "__myjcard_hidden_message__"
+UNPRINTABLE = "<unprintable>"
+
+ordinary_messages_hidden = ContextVar("ordinary_messages_hidden", default=False)
 MAX_REPORTED_ERRORS = 20
 MAX_LOCATION_PARTS = 8
 MAX_NAME_CHARS = 64
@@ -44,8 +51,34 @@ def _is_validation_error(error: BaseException) -> TypeIs[ValidationError | Valid
     return isinstance(error, ValidationError | ValidationException)
 
 
+def _holds_data(error: BaseException) -> bool:
+    return is_database_error(error) or _is_validation_error(error)
+
+
+def _is_own(error: BaseException) -> bool:
+    return type(error).__module__.partition(".")[0] == OWN_PACKAGE
+
+
+def _is_hidden_ordinary(error: BaseException) -> bool:
+    hidden = ordinary_messages_hidden.get() or getattr(error, HIDDEN_MARK, False)
+    return bool(hidden) and not _is_own(error)
+
+
+def hide_messages_of(error: BaseException) -> None:
+    for link in chain(error):
+        with suppress(AttributeError, TypeError):
+            setattr(link, HIDDEN_MARK, True)
+
+
 def quotes_data(error: BaseException) -> bool:
-    return any(is_database_error(link) or _is_validation_error(link) for link in chain(error))
+    return any(_holds_data(link) or _is_hidden_ordinary(link) for link in chain(error))
+
+
+def message_of(error: BaseException) -> str:
+    try:
+        return str(error)
+    except Exception:  # noqa: BLE001
+        return UNPRINTABLE
 
 
 def database_error_field(error: BaseException, name: str) -> str | None:
@@ -72,6 +105,8 @@ def _validation_summary(error: ValidationError | ValidationException) -> str:
 def summary(error: BaseException) -> str:
     if _is_validation_error(error):
         return _validation_summary(error)
+    if _is_own(error) and not any(map(_holds_data, chain(error))):
+        return message_of(error)
     sqlstate = database_error_field(error, "sqlstate")
     constraint = database_error_field(error, "constraint_name")
     details = [sqlstate and f"SQLSTATE {sqlstate}", constraint and f"constraint {constraint}"]

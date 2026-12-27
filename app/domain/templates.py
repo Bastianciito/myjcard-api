@@ -6,7 +6,16 @@ from html import escape
 from itertools import count
 from typing import Self
 
-from app.domain.card_html import CardAudio, ClozeField, Fragment, write_cloze_field, write_html
+from app.domain.card_html import (
+    CardAudio,
+    ClozeField,
+    Fragment,
+    HintAudio,
+    Sound,
+    flatten,
+    write_cloze_field,
+    write_html,
+)
 from app.domain.card_limits import check_fields, check_template_source
 from app.domain.card_text import plain_text
 from app.domain.markup import ESCAPE, SLOT_CHARACTER, Text, clean_source, parse_markup
@@ -134,9 +143,17 @@ class CardTemplate:
 class RenderedCard:
     front: str
     back: str
-    audio_front: tuple[CardAudio, ...]
-    audio_back: tuple[CardAudio, ...]
+    front_sounds: tuple[Sound, ...]
+    back_sounds: tuple[Sound, ...]
     exists: bool
+
+    @property
+    def audio_front(self) -> tuple[CardAudio, ...]:
+        return tuple(flatten(self.front_sounds))
+
+    @property
+    def audio_back(self) -> tuple[CardAudio, ...]:
+        return tuple(flatten(self.back_sounds))
 
 
 class NoteFields:
@@ -231,7 +248,7 @@ class _CardWriter:
         return Fragment(
             f'<details class="hint" data-hint="{number}"><summary>{escape(name)}</summary>'
             f"{content.html}</details>",
-            tuple(replace(audio, hint=number) for audio in content.audio),
+            (HintAudio(number, content.audio),) if content.audio else (),
             is_empty=False,
         )
 

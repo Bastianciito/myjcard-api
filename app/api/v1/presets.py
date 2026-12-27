@@ -148,7 +148,8 @@ def _detail(preset: Preset) -> PresetDetail:
     "",
     summary="List study presets",
     description=(
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, "
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or "
+        "`origin_rejected`, "
         "422 `validation_error` or `invalid_cursor`."
     ),
     responses=resource_responses(400, 401, 403, 422),

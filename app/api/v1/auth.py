@@ -136,9 +136,9 @@ async def logout(access: WebAccess, request: Request, response: Response) -> Non
     summary="Current user, scopes and CSRF token",
     description=(
         "`csrf_token` is null with a personal token. "
-        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`."
+        "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `origin_rejected`."
     ),
-    responses=problem_responses(400, 401),
+    responses=problem_responses(400, 401, 403),
 )
 async def me(access: CallerAccess, response: Response) -> CurrentAccess:
     response.headers.update(NOT_STORED)

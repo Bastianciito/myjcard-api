@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy import (
     DateTime,
+    and_,
     cast,
     delete,
     func,
@@ -55,6 +56,31 @@ class Answered:
     reviews: int = 0
 
 
+def in_study(window: Window) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    return (
+        ~CardRow.suspended,
+        or_(CardRow.buried_until.is_(None), CardRow.buried_until <= window.today),
+    )
+
+
+def learning_due(window: Window) -> ColumnElement[bool]:
+    interval = CardRow.due - CardRow.last_review
+    return and_(
+        CardRow.state.in_(IN_STEPS),
+        interval < ONE_DAY,
+        CardRow.due <= window.learning_until,
+    )
+
+
+def review_due(window: Window) -> ColumnElement[bool]:
+    interval = CardRow.due - CardRow.last_review
+    in_days = or_(
+        CardRow.state == CardState.REVIEW.value,
+        and_(CardRow.state.in_(IN_STEPS), interval >= ONE_DAY),
+    )
+    return and_(in_days, CardRow.due < window.day_end, CardRow.last_review < window.day_start)
+
+
 class Decks:
     def __init__(self, session: AsyncSession, user_id: UUID) -> None:
         self._session = session
@@ -63,8 +89,10 @@ class Decks:
     async def lock_tree(self) -> None:
         await lock_owner(self._session, self._user_id)
 
-    async def get(self, deck_id: UUID) -> DeckRow | None:
+    async def get(self, deck_id: UUID, *, lock: bool = False) -> DeckRow | None:
         query = select(DeckRow).where(DeckRow.id == deck_id, DeckRow.user_id == self._user_id)
+        if lock:
+            query = query.with_for_update(key_share=True)
         return await self._session.scalar(query)
 
     async def child(self, parent_id: UUID | None, name: str) -> DeckRow | None:
@@ -179,33 +207,25 @@ class Decks:
         return {deck_id: Answered(new, reviews) for deck_id, new, reviews in rows}
 
     async def waiting(self, deck_ids: Sequence[UUID], window: Window) -> dict[UUID, Waiting]:
-        in_steps = CardRow.state.in_(IN_STEPS)
-        interval = CardRow.due - CardRow.last_review
-        scheduled_in_days = or_(
-            CardRow.state == CardState.REVIEW.value, in_steps & (interval >= ONE_DAY)
-        )
         query = (
             select(
                 CardRow.deck_id,
                 func.count().filter(CardRow.state == CardState.NEW.value),
-                func.count().filter(
-                    in_steps & (interval < ONE_DAY) & (CardRow.due <= window.learning_until)
-                ),
-                func.count().filter(
-                    scheduled_in_days
-                    & (CardRow.due < window.day_end)
-                    & (CardRow.last_review < window.day_start)
-                ),
+                func.count().filter(learning_due(window)),
+                func.count().filter(review_due(window)),
             )
             .where(
                 CardRow.deck_id.in_(deck_ids),
-                ~CardRow.suspended,
-                or_(CardRow.buried_until.is_(None), CardRow.buried_until <= window.today),
+                *in_study(window),
             )
             .group_by(CardRow.deck_id)
         )
         rows = await self._session.execute(query)
         return {deck_id: Waiting(*counts) for deck_id, *counts in rows}
+
+
+def subtree(user_id: UUID, path: str) -> tuple[ColumnElement[bool], ColumnElement[bool]]:
+    return DeckRow.user_id == user_id, _below(path)
 
 
 def _as_path(path: str) -> ColumnElement[str]:

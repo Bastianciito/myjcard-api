@@ -9,6 +9,148 @@
         "title": "Algorithm",
         "type": "string"
       },
+      "CardDetail": {
+        "properties": {
+          "buried_until": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buried Until"
+          },
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "interval_days": {
+            "title": "Interval Days",
+            "type": "integer"
+          },
+          "lapses": {
+            "title": "Lapses",
+            "type": "integer"
+          },
+          "last_review": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Review"
+          },
+          "note_id": {
+            "format": "uuid",
+            "title": "Note Id",
+            "type": "string"
+          },
+          "ord": {
+            "description": "Number of the cloze, or 0.",
+            "title": "Ord",
+            "type": "integer"
+          },
+          "reps": {
+            "title": "Reps",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "new",
+              "learning",
+              "review",
+              "relearning"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "suspended": {
+            "title": "Suspended",
+            "type": "boolean"
+          },
+          "template_id": {
+            "format": "uuid",
+            "title": "Template Id",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "note_id",
+          "deck_id",
+          "template_id",
+          "ord",
+          "state",
+          "due",
+          "interval_days",
+          "reps",
+          "lapses",
+          "last_review",
+          "suspended",
+          "buried_until",
+          "version"
+        ],
+        "title": "CardDetail",
+        "type": "object"
+      },
+      "CardUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "buried": {
+            "description": "True keeps it out until the next study day; false brings it back.",
+            "title": "Buried",
+            "type": "boolean"
+          },
+          "deck_id": {
+            "description": "Moves the card to this deck.",
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "reset": {
+            "const": true,
+            "description": "Makes the card new again, at the end of its deck. Its review history stays.",
+            "title": "Reset",
+            "type": "boolean"
+          },
+          "suspended": {
+            "description": "Keeps the card out of study until it is false again.",
+            "title": "Suspended",
+            "type": "boolean"
+          }
+        },
+        "title": "CardUpdate",
+        "type": "object"
+      },
       "CurrentAccess": {
         "properties": {
           "csrf_token": {
@@ -382,6 +524,100 @@
         "title": "NewReviewMix",
         "type": "string"
       },
+      "NoteCreate": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Text of each field by its name. Up to 20,000 characters each, saved as written with `\\n` line breaks. Every field of the type, and no other.",
+            "maxProperties": 50,
+            "title": "Fields",
+            "type": "object"
+          },
+          "note_type": {
+            "description": "Id or name of a note type.",
+            "title": "Note Type",
+            "type": "string"
+          },
+          "tags": {
+            "description": "Up to 50 tags of 1 to 100 characters, without spaces or control characters, saved in NFC and lower case without repeats. The `leech` tag does not count.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "note_type",
+          "fields"
+        ],
+        "title": "NoteCreate",
+        "type": "object"
+      },
+      "NoteDetail": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/CardDetail"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Fields",
+            "type": "object"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note_type_id": {
+            "format": "uuid",
+            "title": "Note Type Id",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "note_type_id",
+          "fields",
+          "tags",
+          "cards",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "NoteDetail",
+        "type": "object"
+      },
       "NoteKind": {
         "enum": [
           "standard",
@@ -389,6 +625,85 @@
         ],
         "title": "NoteKind",
         "type": "string"
+      },
+      "NoteList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/NoteSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "NoteList",
+        "type": "object"
+      },
+      "NoteSummary": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "note_type_id": {
+            "format": "uuid",
+            "title": "Note Type Id",
+            "type": "string"
+          },
+          "sort_field": {
+            "description": "The first field as plain text.",
+            "title": "Sort Field",
+            "type": "string"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "note_type_id",
+          "sort_field",
+          "tags",
+          "version",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "NoteSummary",
+        "type": "object"
       },
       "NoteTypeCreate": {
         "additionalProperties": false,
@@ -670,6 +985,36 @@
           }
         },
         "title": "NoteTypeUpdate",
+        "type": "object"
+      },
+      "NoteUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "delete_cards": {
+            "default": false,
+            "description": "True deletes, with their review history, the cards that the change would leave without front.",
+            "title": "Delete Cards",
+            "type": "boolean"
+          },
+          "fields": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Text of each field by its name. Up to 20,000 characters each, saved as written with `\\n` line breaks. Only the fields sent change.",
+            "maxProperties": 50,
+            "title": "Fields",
+            "type": "object"
+          },
+          "tags": {
+            "description": "Up to 50 tags of 1 to 100 characters, without spaces or control characters, saved in NFC and lower case without repeats. The `leech` tag does not count. All the tags; absent keeps them.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "title": "NoteUpdate",
         "type": "object"
       },
       "PresetCreate": {
@@ -1351,7 +1696,7 @@
     },
     "/api/v1/auth/me": {
       "get": {
-        "description": "`csrf_token` is null with a personal token. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`.",
+        "description": "`csrf_token` is null with a personal token. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `origin_rejected`.",
         "operationId": "me_api_v1_auth_me_get",
         "responses": {
           "200": {
@@ -1383,6 +1728,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
           }
         },
         "summary": "Current user, scopes and CSRF token",
@@ -1391,9 +1746,155 @@
         ]
       }
     },
+    "/api/v1/cards/{card_id}": {
+      "patch": {
+        "description": "Only what is sent changes. The cards of a note and their `version` come with the note. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `card_not_found` or `deck_not_found`, 409 `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`.",
+        "operationId": "change_card_api_v1_cards__card_id__patch",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "card_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Card Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Suspend, bury, move or reset a card",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
     "/api/v1/decks": {
       "get": {
-        "description": "`name` is a full name such as `A::B`, without looking at case; with it the answer has the deck or no item. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error`, `invalid_cursor` or `invalid_deck_name`.",
+        "description": "`name` is a full name such as `A::B`, without looking at case; with it the answer has the deck or no item. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 422 `validation_error`, `invalid_cursor` or `invalid_deck_name`.",
         "operationId": "list_decks_api_v1_decks_get",
         "parameters": [
           {
@@ -1616,7 +2117,7 @@
     },
     "/api/v1/decks/stats": {
       "get": {
-        "description": "All the decks in one answer, without pages, each with the numbers of `/decks/{deck_id}/stats`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`.",
+        "description": "All the decks in one answer, without pages, each with the numbers of `/decks/{deck_id}/stats`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`.",
         "operationId": "list_deck_stats_api_v1_decks_stats_get",
         "responses": {
           "200": {
@@ -1755,7 +2256,7 @@
         ]
       },
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `deck_not_found`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 404 `deck_not_found`, 422 `validation_error`.",
         "operationId": "get_deck_api_v1_decks__deck_id__get",
         "parameters": [
           {
@@ -1992,9 +2493,134 @@
         ]
       }
     },
+    "/api/v1/decks/{deck_id}/notes": {
+      "post": {
+        "description": "A note whose first field repeats the one of another note of the same type is refused, unless the type allows duplicates. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found` or `note_type_not_found`, 409 `duplicate_note` or `conflict`, 413 `content_too_large`, 422 `validation_error`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "operationId": "create_note_api_v1_decks__deck_id__notes_post",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "deck_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Deck Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Create a note and its cards in a deck",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
     "/api/v1/decks/{deck_id}/stats": {
       "get": {
-        "description": "`new` and `review` respect the daily limits of the deck, its subdecks and its parents; `learning` counts also the cards due in the next 20 minutes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `deck_not_found`, 422 `validation_error`.",
+        "description": "`new` and `review` respect the daily limits of the deck, its subdecks and its parents; `learning` counts also the cards due in the next 20 minutes. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 404 `deck_not_found`, 422 `validation_error`.",
         "operationId": "get_deck_stats_api_v1_decks__deck_id__stats_get",
         "parameters": [
           {
@@ -2102,7 +2728,7 @@
     },
     "/api/v1/note-types": {
       "get": {
-        "description": "Templates and CSS come only with each type. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "description": "Templates and CSS come only with each type. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 422 `validation_error` or `invalid_cursor`.",
         "operationId": "list_note_types_api_v1_note_types_get",
         "parameters": [
           {
@@ -2384,7 +3010,7 @@
         ]
       },
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 404 `note_type_not_found`, 422 `validation_error`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 404 `note_type_not_found`, 422 `validation_error`.",
         "operationId": "get_note_type_api_v1_note_types__note_type_id__get",
         "parameters": [
           {
@@ -2477,7 +3103,7 @@
         ]
       },
       "patch": {
-        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, `duplicates_exist` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card` and `too_many_cards`.",
+        "description": "Only what is sent changes; `kind` never does. With notes, fields and templates keep their number and order, so every one is sent with its `id`. A changed template is tried with every note, and one check runs at a time. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_type_not_found`, `field_not_found` or `template_not_found`, 409 `note_type_name_taken`, `note_type_in_use`, `duplicates_exist` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 as when creating, plus `duplicate_field_id`, `duplicate_template_id`, `template_empties_card`, `too_many_cards` and `note_type_too_large`, when checking the notes takes over 60 s.",
         "operationId": "change_note_type_api_v1_note_types__note_type_id__patch",
         "parameters": [
           {
@@ -2621,9 +3247,453 @@
         ]
       }
     },
+    "/api/v1/notes": {
+      "get": {
+        "description": "`q` holds conditions separated by spaces, all of which a note meets; quotes join words. A word is searched in the first field. `deck:A::B` includes subdecks, `tag:x` is the exact tag, `note:name` the note type; also `is:new`, `is:due`, `is:suspended`, `has:image`, `has:audio` and `prop:lapses>3` (`>`, `>=`, `<`, `<=`, `=`, `!=`). A `-` in front negates a condition. Up to 500 characters and 20 different conditions; a repeated one counts once. A search takes at most 3 s, and two run at a time for one user; the next one waits up to 3 s for its turn. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected`, 409 `conflict`, 422 `validation_error`, `invalid_cursor`, `invalid_search`, whose `errors` give the position of the mistake, or `search_too_slow`.",
+        "operationId": "list_notes_api_v1_notes_get",
+        "parameters": [
+          {
+            "description": "The search; empty finds every note.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "default": "",
+              "description": "The search; empty finds every note.",
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `next_cursor` of the page before.",
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The `next_cursor` of the page before.",
+              "title": "Cursor"
+            }
+          },
+          {
+            "description": "Maximum number of items.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "description": "Maximum number of items.",
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Search notes",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
+    "/api/v1/notes/{note_id}": {
+      "delete": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `conflict`, 422 `validation_error`.",
+        "operationId": "delete_note_api_v1_notes__note_id__delete",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Delete a note with its cards and their history",
+        "tags": [
+          "notes"
+        ]
+      },
+      "get": {
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected`, 404 `note_not_found`, 422 `validation_error`.",
+        "operationId": "get_note_api_v1_notes__note_id__get",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "One note with its cards",
+        "tags": [
+          "notes"
+        ]
+      },
+      "patch": {
+        "description": "Cards that stay keep their study history and new ones go to the deck of the first card. A change that would leave existing cards without front is refused with one entry in `errors` for each, unless `delete_cards` is true. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "operationId": "change_note_api_v1_notes__note_id__patch",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "note_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Note Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "description": "The `ETag` of the resource, the quoted `version`, also with the `-gzip` or `-zstd` that compression adds; or `*`.",
+              "title": "If-Match",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NoteUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoteDetail"
+                }
+              }
+            },
+            "description": "Successful Response",
+            "headers": {
+              "ETag": {
+                "description": "The quoted `version`, to send back in `If-Match`.",
+                "required": true,
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "412": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Precondition Failed"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Change the fields or tags of a note",
+        "tags": [
+          "notes"
+        ]
+      }
+    },
     "/api/v1/presets": {
       "get": {
-        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, 422 `validation_error` or `invalid_cursor`.",
+        "description": "Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope` or `origin_rejected`, 422 `validation_error` or `invalid_cursor`.",
         "operationId": "list_presets_api_v1_presets_get",
         "parameters": [
           {

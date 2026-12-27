@@ -17,6 +17,7 @@ from app.infra.observability.probes import is_container_probe_request
 from app.infra.observability.telemetry import Telemetry, configure_telemetry
 from app.services.auth import LoginMemory
 from app.services.clock import utc_now
+from app.services.search_turns import SearchTurns
 from app.version import SERVICE_NAME, SERVICE_VERSION
 
 logger = structlog.get_logger()
@@ -86,6 +87,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.engine = engine
     app.state.session_factory = create_session_factory(engine)
     app.state.login_memory = LoginMemory()
+    app.state.template_checks = set()
+    app.state.search_turns = SearchTurns()
     app.state.clock = utc_now
     app.add_middleware(
         RequestContextMiddleware,
