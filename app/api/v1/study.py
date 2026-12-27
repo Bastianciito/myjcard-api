@@ -130,9 +130,9 @@ def _clock(access: Access) -> StudyClock:
         "The batch also ends before the card that would take its HTML and CSS over 2,000,000 "
         "characters, but it always has the first card. Errors: "
         + SESSION_ERRORS
-        + "`origin_rejected`, 404 `deck_not_found`, 422 `validation_error`."
+        + "`origin_rejected`, 404 `deck_not_found`, 409 `conflict`, 422 `validation_error`."
     ),
-    responses=resource_responses(400, 401, 403, 404, 422),
+    responses=resource_responses(400, 401, 403, 404, 409, 422),
 )
 async def next_cards(
     deck_id: EntityId,

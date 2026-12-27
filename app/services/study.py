@@ -449,11 +449,18 @@ async def _record(
     return _scheduled(card), leech, [UUID(str(item["card_id"])) for item in buried]
 
 
-async def _take_back(study: Study, note_id: UUID) -> tuple[NoteRow, dict[UUID, CardRow]]:
-    note = await study.hold_note(note_id)
-    if note is None:
-        raise _nothing_to_undo()
-    return note, await study.hold_cards(note_id)
+async def _hold_last_answer(
+    study: Study, day: LogicalDay
+) -> tuple[ReviewLogRow, NoteRow, dict[UUID, CardRow]]:
+    found = await study.last_undoable(day.start, day.end)
+    while found is not None:
+        log, note_id = found
+        note = await study.hold_note(note_id)
+        cards = await study.hold_cards(note_id)
+        found = await study.last_undoable(day.start, day.end)
+        if note is not None and found is not None and found[0].id == log.id:
+            return log, note, cards
+    raise _nothing_to_undo()
 
 
 @dataclass(frozen=True, slots=True)
@@ -473,6 +480,8 @@ class StudyService:
             counts = await counts_of(decks, today, deck_id)
             repository = Study(session, user_id)
             settings = await repository.settings(list(today.tree.subtree(deck_id)))
+            if deck_id not in settings:
+                raise deck_not_found()
             candidates = await _candidates(repository, today, list(settings), limit, now)
         mix = NewReviewMix(settings[deck_id].options["new_review_mix"])
         queue = await asyncio.to_thread(
@@ -502,12 +511,13 @@ class StudyService:
                 note_types = NoteTypes(session, user_id)
                 for _, _, row in rows:
                     if row.id not in known:
+                        await note_types.get(row.id, share=True)
                         known[row.id] = await _parts_of(note_types, row)
             found = {card.id: (card, note, row.id) for card, note, row in rows}
             loaded = [
                 _Loaded(card, note, known[type_id], settings[card.deck_id])
                 for card, note, type_id in (found[key] for key in chunk if key in found)
-                if card.deck_id in settings
+                if card.deck_id in settings and card.template_id in known[type_id].templates
             ]
             await asyncio.to_thread(batch.render, loaded)
             if batch.full:
@@ -550,15 +560,7 @@ class StudyService:
                 repository = Study(session, user_id)
                 now = self.clock()
                 day = _day(study, now)
-                found = await repository.last_undoable(day.start, day.end)
-                while True:
-                    if found is None:
-                        raise _nothing_to_undo()
-                    log, note_id = found
-                    note, cards = await _take_back(repository, note_id)
-                    found = await repository.last_undoable(day.start, day.end)
-                    if found is not None and found[0].id == log.id:
-                        break
+                log, note, cards = await _hold_last_answer(repository, day)
                 card = cards[log.card_id]
                 _undo(log, note, cards, card, now)
                 rating, client_review_id = Rating(log.rating), log.client_review_id

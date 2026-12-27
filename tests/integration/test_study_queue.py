@@ -211,27 +211,31 @@ async def test_wp108_next_renders_each_cloze_and_says_if_audio_plays_alone(api: 
 
 async def test_wp108_next_shows_the_interval_that_each_answer_applies(api: Api) -> None:
     deck = await api.deck("deck")
-    card = await a_card(api, deck)
-    await studied(api, card)
-    state = CardSchedState(
-        fuzz_seed=UUID(card["id"]).int,
-        state=CardState.REVIEW,
-        stability=5,
-        difficulty=5,
-        reps=3,
-        interval_days=5,
-        last_review=datetime.fromisoformat("2026-12-20T12:00:00+00:00"),
-    )
-    expected = FsrsScheduler().preview(state, api.site.clock(), PresetConfig())
+    for number in range(6):
+        await studied(api, await a_card(api, deck, f"card {number}"))
+    await api.site.change("UPDATE app.cards SET stability = 200")
 
-    [shown] = (await batch(api, deck))["cards"]
-    done = await review(api, shown | {"id": shown["card_id"]})
+    def expected(card_id: str) -> dict[str, int]:
+        state = CardSchedState(
+            fuzz_seed=UUID(card_id).int,
+            state=CardState.REVIEW,
+            stability=200,
+            difficulty=5,
+            reps=3,
+            interval_days=5,
+            last_review=datetime.fromisoformat("2026-12-20T12:00:00+00:00"),
+        )
+        preview = FsrsScheduler().preview(state, api.site.clock(), PresetConfig())
+        return {rating.name.lower(): int(preview[rating].total_seconds()) for rating in Rating}
 
-    assert shown["intervals"] == {
-        rating.name.lower(): int(expected[rating].total_seconds()) for rating in Rating
-    }
+    shown = (await batch(api, deck))["cards"]
+    done = await review(api, shown[0] | {"id": shown[0]["card_id"]})
+
+    assert len(shown) == 6
+    assert [card["intervals"] for card in shown] == [expected(card["card_id"]) for card in shown]
+    assert len({card["intervals"]["good"] for card in shown}) > 1
     due = datetime.fromisoformat(done["card"]["due"])
-    assert due - api.site.clock() == timedelta(seconds=shown["intervals"]["good"])
+    assert due - api.site.clock() == timedelta(seconds=shown[0]["intervals"]["good"])
 
 
 async def test_wp108_next_brings_back_a_card_answered_again_after_its_step(api: Api) -> None:

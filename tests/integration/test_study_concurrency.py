@@ -6,7 +6,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.integration.api import Api, one_after_the_other, problem
+from tests.integration.api import Api, one_after_the_other, problem, waits_for
 from tests.integration.notes import card_path, note_path, reread
 from tests.integration.study import (
     AGAIN,
@@ -17,6 +17,7 @@ from tests.integration.study import (
     answer,
     batch,
     logs,
+    next_of,
     review,
     set_options,
     siblings,
@@ -198,3 +199,35 @@ async def test_wp108_answers_undos_edits_moves_and_resets_together_never_fail(
     assert any(response.status_code == 200 for response in reviews)
     assert "db.lock_not_taken" not in log_stream.getvalue()
     await batch(api, decks[0])
+
+
+async def test_wp108_next_reads_a_note_type_that_is_being_changed_after_it(
+    shared_api: Api,
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    await a_card(api, deck)
+
+    was_waiting, response = await waits_for(
+        api, "SELECT 1 FROM app.note_types FOR UPDATE", api.get(next_of(deck))
+    )
+
+    assert was_waiting
+    assert response.status_code == 200
+
+
+async def test_wp108_an_undo_behind_a_deleted_note_takes_the_one_before(shared_api: Api) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    kept = await a_card(api, deck, "kept")
+    note = await siblings(api, deck)
+    await review(api, kept)
+    api.site.clock.advance(seconds=1)
+    await review(api, note["cards"][0])
+
+    one, two = await one_after_the_other(
+        api, NOTES_HELD, api.delete(note_path(note)), api.post(UNDO, {})
+    )
+
+    assert statuses(one, two) == [200, 204]
+    assert two.json()["card"]["card_id"] == kept["id"]
