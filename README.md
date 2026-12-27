@@ -76,6 +76,8 @@ In production: `docker compose exec api myjcard-jobs create-user`.
 - `POST /study/reviews` sends the `version` of the card as `card_version`: a card that was answered, moved, suspended, buried or reset since it was read is 409 `card_changed`. A repeat with the same `client_review_id` answers as the first time.
 - `POST /study/undo` takes back one answer of the current study day per call, and never one given before the card was reset.
 
+An answer must take under 150 ms at the 95th percentile with 100,000 cards. Times depend on the machine and on what else it runs, so the test suite only fails over 1 s. To measure against the target on an idle machine, run `STUDY_P95_BUDGET_MS=150 uv run pytest tests/integration/test_study_speed.py -s`.
+
 ## Recipes
 
 | Recipe | Does |
