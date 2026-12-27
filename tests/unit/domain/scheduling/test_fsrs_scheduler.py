@@ -16,7 +16,12 @@ from app.domain.scheduling import (
     Rating,
     Scheduler,
 )
-from app.domain.scheduling.fsrs_scheduler import fuzz_fraction, fuzzed_days
+from app.domain.scheduling.fsrs_scheduler import (
+    MAX_STABILITY_DAYS,
+    fuzz_fraction,
+    fuzzed_days,
+)
+from fsrs.scheduler import DEFAULT_PARAMETERS
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 
@@ -406,3 +411,65 @@ def test_fuzz_off_gives_the_exact_interval() -> None:
     }
 
     assert len(intervals) == 1
+
+
+EXPLOSIVE_PARAMS = (*DEFAULT_PARAMETERS[:17], 2.0, 2.0, 0.0, DEFAULT_PARAMETERS[20])
+
+
+@pytest.mark.parametrize("rating", [Rating.GOOD, Rating.EASY])
+def test_wp108_stability_is_capped_after_many_answers_of_the_same_day(rating: Rating) -> None:
+    cfg = PresetConfig(fsrs_params=EXPLOSIVE_PARAMS)
+    state = NEW
+    for answer in range(400):
+        state = SCHEDULER.review(state, rating, NOW + answer * timedelta(seconds=1), cfg).state
+
+    assert state.stability == MAX_STABILITY_DAYS
+    for again in Rating:
+        outcome = SCHEDULER.review(state, again, NOW + DAY, cfg)
+        assert outcome.state.stability is not None
+        assert 0 < outcome.state.stability <= MAX_STABILITY_DAYS
+
+
+@pytest.mark.parametrize("retention", [0.70, 0.99])
+def test_wp108_a_stored_stability_over_the_cap_can_still_be_answered(retention: float) -> None:
+    stored = replace(MATURE, stability=1e308)
+    assert MATURE.last_review is not None
+
+    for elapsed in (timedelta(0), 100 * DAY):
+        for outcome_of_rating in Rating:
+            outcome = SCHEDULER.review(
+                stored,
+                outcome_of_rating,
+                MATURE.last_review + elapsed,
+                PresetConfig(desired_retention=retention),
+            )
+            assert outcome.state.stability is not None
+            assert outcome.state.stability <= MAX_STABILITY_DAYS
+            assert outcome.interval <= PresetConfig().maximum_interval * DAY
+
+
+@pytest.mark.parametrize(("maximum", "expected"), [(2, {2}), (3, {2, 3})])
+def test_wp108_fuzz_of_two_and_three_days_through_review(maximum: int, expected: set[int]) -> None:
+    cfg = PresetConfig(maximum_interval=maximum)
+
+    reached = {
+        SCHEDULER.review(replace(MATURE, fuzz_seed=seed), Rating.GOOD, NOW, cfg).interval.days
+        for seed in range(200)
+    }
+
+    assert reached == expected
+
+
+def test_wp108_fixed_fuzz_of_two_and_three_days() -> None:
+    assert [fuzzed_days(2, fraction, 36_500) for fraction in (0.0, 0.999)] == [2, 2]
+    assert [fuzzed_days(3, fraction, 36_500) for fraction in (0.0, 0.5, 0.999)] == [2, 3, 4]
+
+
+def test_wp108_an_answer_just_after_a_day_may_differ_from_the_one_shown() -> None:
+    state = replace(MATURE, stability=3.0, last_review=NOW - DAY, interval_days=1)
+    second = timedelta(seconds=1)
+
+    shown = SCHEDULER.preview(state, NOW - second, EXACT)[Rating.GOOD]
+    applied = SCHEDULER.review(state, Rating.GOOD, NOW + second, EXACT).interval
+
+    assert shown != applied

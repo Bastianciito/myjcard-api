@@ -18,6 +18,7 @@ from app.domain.scheduling.model import (
 DAY = timedelta(days=1)
 SHORTEST_FUZZED_DAYS = 2.5
 UNUSED_CARD_ID = 0
+MAX_STABILITY_DAYS = 100_000_000.0
 
 
 class FsrsScheduler:
@@ -78,7 +79,7 @@ def library_card(state: CardSchedState, now: datetime) -> fsrs.Card:
         card_id=UNUSED_CARD_ID,
         state=fsrs.State(state.state),
         step=state.step,
-        stability=state.stability,
+        stability=capped(state.stability),
         difficulty=state.difficulty,
         due=now,
         last_review=state.last_review,
@@ -97,7 +98,7 @@ def outcome_of(
         before,
         state=CardState(reviewed.state),
         step=reviewed.step,
-        stability=reviewed.stability,
+        stability=capped(reviewed.stability),
         difficulty=reviewed.difficulty,
         interval_days=interval.days,
         reps=before.reps + 1,
@@ -105,6 +106,10 @@ def outcome_of(
         last_review=now,
     )
     return ReviewOutcome(state=after, due=now + interval, interval=interval)
+
+
+def capped(stability: float | None) -> float | None:
+    return None if stability is None else min(stability, MAX_STABILITY_DAYS)
 
 
 def whole_days(interval: timedelta) -> timedelta:
