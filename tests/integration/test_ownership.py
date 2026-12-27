@@ -264,7 +264,7 @@ async def test_wp108_ac_another_users_deck_card_and_answers_are_unknown(
         type=UUID(strangers.note_type),
     )
     await api.site.change(THEIR_CARD, deck=UUID(strangers.deck), note=note)
-    [(card,)] = await api.site.rows(f"SELECT id FROM app.cards WHERE note_id = '{note}'")
+    [(card,)] = await api.site.rows("SELECT id FROM app.cards")
     await api.site.change(
         "UPDATE app.cards SET state = 2, due = now(), last_review = '2026-12-25 12:00+00', "
         "stability = 1, difficulty = 5 WHERE id = :id",
