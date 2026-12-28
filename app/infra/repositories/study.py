@@ -29,6 +29,7 @@ class Candidate:
     due: datetime | None
     last_review: datetime | None
     new_position: int
+    version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,7 @@ CANDIDATE = (
     CardRow.due,
     CardRow.last_review,
     CardRow.new_position,
+    CardRow.version,
 )
 
 
@@ -78,14 +80,11 @@ class Study:
         self,
         deck_ids: Sequence[UUID],
         window: Window,
-        when: ColumnElement[bool],
-        size: int,
     ) -> list[Candidate]:
         query = (
             select(*CANDIDATE)
-            .where(CardRow.deck_id.in_(deck_ids), *in_study(window), learning_due(window), when)
+            .where(CardRow.deck_id.in_(deck_ids), *in_study(window), learning_due(window))
             .order_by(CardRow.due, CardRow.id)
-            .limit(size)
         )
         return [Candidate(*row) for row in await self._session.execute(query)]
 
@@ -164,9 +163,9 @@ class Study:
 
     async def answer_of(
         self, client_review_id: UUID
-    ) -> tuple[ReviewLogRow, UUID, date | None] | None:
+    ) -> tuple[ReviewLogRow, UUID, date | None, UUID] | None:
         query = (
-            select(ReviewLogRow, CardRow.note_id, CardRow.buried_until)
+            select(ReviewLogRow, CardRow.note_id, CardRow.buried_until, CardRow.deck_id)
             .join(CardRow, CardRow.id == ReviewLogRow.card_id)
             .where(
                 ReviewLogRow.user_id == self._user_id,
@@ -174,7 +173,7 @@ class Study:
             )
         )
         found = (await self._session.execute(query)).one_or_none()
-        return None if found is None else (found[0], found[1], found[2])
+        return None if found is None else (found[0], found[1], found[2], found[3])
 
     async def last_undoable(
         self, start: datetime, end: datetime

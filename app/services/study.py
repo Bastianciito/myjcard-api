@@ -396,7 +396,7 @@ def _first_result(
 
 async def _record(
     study: Study, note_id: UUID, answer: Answer, now: datetime, day: LogicalDay
-) -> tuple[ScheduledCard, bool, list[UUID]]:
+) -> tuple[ScheduledCard, bool, list[UUID], CardState]:
     note = await study.hold_note(note_id)
     cards = await study.hold_cards(note_id)
     card = cards.get(answer.card_id)
@@ -444,14 +444,12 @@ async def _record(
             "duration_ms": answer.duration_ms,
         }
     )
-    logger.info(
-        "review.recorded",
-        rating=answer.rating.value,
-        state_from=CardState(state_before).name.lower(),
-        state_to=CardState(card.state).name.lower(),
-        interval_days=card.interval_days,
+    return (
+        _scheduled(card, day.date),
+        leech,
+        [UUID(str(item["card_id"])) for item in buried],
+        CardState(state_before),
     )
-    return _scheduled(card, day.date), leech, [UUID(str(item["card_id"])) for item in buried]
 
 
 async def _hold_last_answer(
@@ -482,23 +480,26 @@ class StudyService:
             today = await today_of(decks, study, now)
             if deck_id not in today.tree.decks():
                 raise deck_not_found()
-            counts = await counts_of(decks, today, deck_id)
             repository = Study(session, user_id)
             settings = await repository.settings(list(today.tree.subtree(deck_id)))
             if deck_id not in settings:
                 raise deck_not_found()
-            candidates = await _candidates(repository, today, list(settings), limit, now)
+            candidates = await _candidates(repository, today, list(settings))
+        latest = {item.card_id: item for item in candidates}
         mix = NewReviewMix(settings[deck_id].options["new_review_mix"])
         queue = await asyncio.to_thread(
             build_queue,
-            [_queued(item, item.card_id) for item in candidates],
+            (_queued(item, item.card_id) for item in latest.values()),
             tree=today.tree,
             deck_id=deck_id,
             now=now,
             day=today.day,
             new_review_mix=mix,
         )
-        chosen = [card.card_id for card in queue.cards[:limit]]
+        counts = DeckCounts(
+            new=len(queue.new), learning=queue.learning_count, review=len(queue.due)
+        )
+        chosen = {card.card_id: latest[card.card_id].version for card in queue.cards[:limit]}
         return StudyBatch(
             await self._render(user_id, chosen, settings, now, today.day.date), counts
         )
@@ -506,26 +507,29 @@ class StudyService:
     async def _render(
         self,
         user_id: UUID,
-        card_ids: Sequence[UUID],
+        selected: Mapping[UUID, int],
         settings: Mapping[UUID, DeckSettings],
         now: datetime,
         today: date,
     ) -> list[StudyCard]:
         batch = _Batch(now)
-        known: dict[UUID, _NoteTypeParts] = {}
-        for chunk in batched(card_ids, RENDERED_AT_ONCE, strict=False):
+        for chunk in batched(selected, RENDERED_AT_ONCE, strict=False):
             async with self.sessions() as session:
                 rows = await Study(session, user_id).cards_to_show(chunk)
                 note_types = NoteTypes(session, user_id)
-                for _, _, row in rows:
-                    if row.id not in known:
-                        await note_types.get(row.id, share=True)
-                        known[row.id] = await _parts_of(note_types, row)
+                versions = {row.id: row.version for _, _, row in rows}
+                known: dict[UUID, _NoteTypeParts] = {}
+                for type_id, version in sorted(versions.items()):
+                    current = await note_types.get(type_id, share=True)
+                    if current is not None and current.version == version:
+                        known[type_id] = await _parts_of(note_types, current)
             found = {card.id: (card, note, row.id) for card, note, row in rows}
             loaded = [
                 _Loaded(card, note, known[type_id], settings[card.deck_id])
                 for card, note, type_id in (found[key] for key in chunk if key in found)
-                if card.deck_id in settings
+                if card.version == selected[card.id]
+                and type_id in known
+                and card.deck_id in settings
                 and card.template_id in known[type_id].templates
                 and not _queued(card, card.id).is_set_aside(today)
             ]
@@ -542,7 +546,7 @@ class StudyService:
                 repository = Study(session, user_id)
                 first = await repository.answer_of(answer.client_review_id)
                 if first is not None:
-                    log, note_id, until = first
+                    log, note_id, until, current_deck = first
                     if (log.card_id, log.rating) != (answer.card_id, answer.rating.value):
                         raise _review_id_reused()
                     card, leech, buried = _first_result(
@@ -556,8 +560,19 @@ class StudyService:
                         raise card_not_found()
                     now = self.clock()
                     day = study.day(now)
-                    card, leech, buried = await _record(repository, note_of_card, answer, now, day)
-        counts = await self._counts(user_id, answer.deck_id or card.deck_id, study)
+                    card, leech, buried, previous = await _record(
+                        repository, note_of_card, answer, now, day
+                    )
+                    current_deck = card.deck_id
+        if first is None:
+            logger.info(
+                "review.recorded",
+                rating=answer.rating.value,
+                state_from=previous.name.lower(),
+                state_to=card.state,
+                interval_days=card.interval_days,
+            )
+        counts = await self._counts(user_id, answer.deck_id or current_deck, study)
         return ReviewResult(
             client_review_id=answer.client_review_id,
             card=card,
@@ -621,14 +636,11 @@ async def _check_deck(session: AsyncSession, user_id: UUID, deck_id: UUID | None
         raise deck_not_found()
 
 
-async def _candidates(
-    repository: Study, today: Today, deck_ids: Sequence[UUID], limit: int, now: datetime
-) -> list[Candidate]:
+async def _candidates(repository: Study, today: Today, deck_ids: Sequence[UUID]) -> list[Candidate]:
     window = today.window
     allowances = {deck_id: today.tree.allowance(deck_id) for deck_id in deck_ids}
     return [
-        *await repository.learning(deck_ids, window, CardRow.due <= now, limit),
-        *await repository.learning(deck_ids, window, CardRow.due > now, limit),
+        *await repository.learning(deck_ids, window),
         *await repository.due({key: item.reviews for key, item in allowances.items()}, window),
         *await repository.new({key: item.new for key, item in allowances.items()}, window),
     ]

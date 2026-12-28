@@ -3,7 +3,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.api.access import Access
 from app.api.routes import SecuredRoute
@@ -96,6 +96,13 @@ class ReviewRequest(RequestModel):
     )
     duration_ms: int = Field(ge=0, le=MAX_DURATION_MS)
     deck_id: UUID = absent(COUNTS_DECK)
+
+    @field_validator("card_version", "rating", "duration_ms", mode="before")
+    @classmethod
+    def require_integer(cls, value: object) -> int:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ValueError("An integer is required.")
+        return value
 
 
 class ReviewResult(BaseModel):

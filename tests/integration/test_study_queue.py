@@ -6,11 +6,13 @@ from uuid import UUID
 
 import pytest
 from app.domain import study as study_rules
+from app.domain.queue import build_queue
 from app.domain.scheduling import CardSchedState, CardState, FsrsScheduler, PresetConfig, Rating
+from app.infra.repositories.study import Study
 from app.services import study as study_service
 
 from tests.integration.api import DECKS, NOTE_TYPES, Api, problem
-from tests.integration.notes import card_path, create
+from tests.integration.notes import card_path, create, note_path
 from tests.integration.study import (
     AGAIN,
     REVIEWS,
@@ -285,3 +287,123 @@ async def test_wp108_next_renders_off_the_event_loop_without_a_connection(
         assert len(await fronts(api, deck)) == 7
 
     assert seen == [(False, 0)] * 7
+
+
+async def test_wp108_selection_loses_a_card_answered_before_render(
+    shared_api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    card = await a_card(api, deck)
+    read = Study.cards_to_show
+
+    async def after_answer(*args: Any) -> Any:
+        await review(api, card, Rating.EASY.value)
+        return await read(*args)
+
+    monkeypatch.setattr(Study, "cards_to_show", after_answer)
+    assert (await batch(api, deck))["cards"] == []
+    assert len(await api.site.rows("SELECT id FROM app.review_logs")) == 1
+
+
+@pytest.mark.parametrize("between_chunks", [True, False])
+async def test_wp108_selection_uses_matching_template_and_fields(
+    shared_api: Api, monkeypatch: pytest.MonkeyPatch, *, between_chunks: bool
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    short, long = "{{A}}", "{{A}}" * 51
+    kind = await api.created(
+        NOTE_TYPES,
+        {
+            "name": "Growing",
+            "fields": [{"name": "A"}],
+            "templates": [
+                {"name": "one", "front": long if between_chunks else short, "back": "ok"}
+            ],
+        },
+    )
+
+    async def add(value: str) -> dict[str, Any]:
+        return await create(api, deck, {"note_type": kind["id"], "fields": {"A": value}})
+
+    if between_chunks:
+        for i in range(5):
+            await add(str(i))
+    huge = "x" * 20_000
+    last = await add("last" if between_chunks else huge)
+    read = Study.cards_to_show
+    chunks = 0
+
+    async def update(value: str) -> None:
+        response = await api.patch(note_path(last), {"fields": {"A": value}})
+        assert response.status_code == 200, response.text
+
+    async def change_template(*args: Any) -> Any:
+        nonlocal chunks
+        chunks += 1
+        if between_chunks and chunks == 1:
+            return await read(*args)
+        if not between_chunks:
+            rows = await read(*args)
+            await update("small")
+        template = kind["templates"][0] | {"front": short if between_chunks else long}
+        changed = await api.patch(f"{NOTE_TYPES}/{kind['id']}", {"templates": [template]})
+        assert changed.status_code == 200, changed.text
+        if between_chunks:
+            await update(huge)
+            return await read(*args)
+        return rows
+
+    monkeypatch.setattr(Study, "cards_to_show", change_template)
+    async with asyncio.timeout(30):
+        shown = await fronts(api, deck)
+    if between_chunks:
+        assert shown == [str(i) * 51 for i in range(5)] + [huge]
+    else:
+        assert chunks == 1
+        assert shown == []
+
+
+async def test_wp108_selection_keeps_all_learning_candidates_with_limit_one(
+    api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deck = await api.deck("deck")
+    for i in range(30):
+        card = await a_card(api, deck, str(i))
+        await studied(api, card, state=1, last_review="2026-12-25 11:59+00")
+    seen: list[int] = []
+    build = build_queue
+
+    def capture(*args: Any, **kwargs: Any) -> Any:
+        queue = build(*args, **kwargs)
+        seen.append(queue.learning_count)
+        return queue
+
+    monkeypatch.setattr(study_service, "build_queue", capture)
+    result = await batch(api, deck, limit=1)
+    assert seen == [30]
+    assert result["counts"]["learning"] == 30
+    assert len(result["cards"]) == 1
+
+
+async def test_wp108_selection_counts_a_reset_between_blocks_only_once(
+    shared_api: Api, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    api = shared_api
+    deck = await api.deck("deck")
+    card = await a_card(api, deck)
+    await studied(api, card, state=1, last_review="2026-12-25 11:59+00")
+    read = Study.learning
+
+    async def reset_after_read(*args: Any) -> Any:
+        rows = await read(*args)
+        assert len(rows) == 1
+        reset = await api.patch(card_path(card), {"reset": True})
+        assert reset.status_code == 200
+        return rows
+
+    monkeypatch.setattr(Study, "learning", reset_after_read)
+    result = await batch(api, deck)
+    assert result["counts"] == {"learning": 0, "new": 1, "review": 0}
+    assert [item["state"] for item in result["cards"]] == ["new"]

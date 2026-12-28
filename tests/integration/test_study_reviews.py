@@ -1,9 +1,12 @@
 import io
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from app.infra.repositories.study import Study
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.integration.api import DECKS, Api, problem, statements
 from tests.integration.notes import card_path, note_path, reread
@@ -350,3 +353,52 @@ async def test_wp108_study_returns_current_burial_on_replay(api: Api) -> None:
     await api.patch(card_path(card), {"buried": True})
     replay = (await api.post(REVIEWS, body)).json()
     assert replay["card"] == first["card"] | {"buried": True}
+
+
+async def test_wp108_replay_uses_the_current_deck_after_move_and_deletion(api: Api) -> None:
+    original, current = await api.deck("old"), await api.deck("new")
+    card = await a_card(api, original)
+    body = answer(card, EASY)
+    first = (await api.post(REVIEWS, body)).json()
+    moved = await api.patch(card_path(card), {"deck_id": current["id"]})
+    assert moved.status_code == 200
+    assert (await api.delete(f"{DECKS}/{original['id']}")).status_code == 204
+    await a_card(api, current, "remaining")
+    replay = (await api.post(REVIEWS, body)).json()
+    assert replay["card"] == first["card"]
+    assert replay["counts"]["new"] == 1
+    assert len(await logs(api)) == 1
+
+
+@pytest.mark.parametrize("field", ["card_version", "rating", "duration_ms"])
+@pytest.mark.parametrize("value", [True, False, 1.0, "1"])
+async def test_wp108_review_requires_json_integers(api: Api, field: str, value: object) -> None:
+    deck = await api.deck("deck")
+    card = await a_card(api, deck)
+    response = await api.post(REVIEWS, answer(card) | {field: value})
+    assert problem(response) == (422, "validation_error")
+    assert await logs(api) == []
+
+
+async def test_wp108_recorded_event_requires_commit_and_excludes_replay(
+    api: Api, log_stream: io.StringIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    deck = await api.deck("deck")
+    card = await a_card(api, deck)
+    body = answer(card)
+    begin = api.site.app.state.session_factory.begin
+
+    @asynccontextmanager
+    async def fail_commit() -> AsyncIterator[AsyncSession]:
+        async with begin() as session:
+            yield session
+            raise ConnectionError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(api.site.app.state.session_factory, "begin", fail_commit)
+        assert (await api.post(REVIEWS, body)).status_code == 500
+    assert await logs(api) == []
+    assert "review.recorded" not in log_stream.getvalue()
+    for _ in range(2):
+        assert (await api.post(REVIEWS, body)).status_code == 200
+    assert log_stream.getvalue().count("review.recorded") == 1
