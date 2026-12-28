@@ -574,7 +574,8 @@ async def test_ac_wp107_an_edit_that_empties_cards_names_each_and_changes_nothin
     note = await studied_cloze(api, deck)
     kept, second, third = (card["id"] for card in note["cards"])
 
-    for body in ({}, {"delete_cards": False}):
+    body: dict[str, Any]
+    for body in ({}, {"delete_cards": []}, {"delete_cards": [second]}):
         response = await api.patch(
             note_path(note), {"fields": {"Texto": "{{c1::a}}"}, "tags": ["x"]} | body
         )
@@ -593,10 +594,14 @@ async def test_ac_wp107_delete_cards_deletes_the_emptied_cards_with_their_histor
 ) -> None:
     deck = await api.deck("deck")
     note = await studied_cloze(api, deck)
-    _, second, _ = note["cards"]
+    first, second, third = note["cards"]
 
     response = await api.patch(
-        note_path(note), {"fields": {"Texto": "{{c2::b}} {{c4::d}}"}, "delete_cards": True}
+        note_path(note),
+        {
+            "fields": {"Texto": "{{c2::b}} {{c4::d}}"},
+            "delete_cards": [first["id"], second["id"], third["id"], str(uuid4())],
+        },
     )
 
     assert response.status_code == 200, response.text
@@ -614,7 +619,11 @@ async def test_ac_wp107_a_note_is_never_left_without_cards(api: Api, *, delete_c
     note = await studied_cloze(api, deck)
 
     response = await api.patch(
-        note_path(note), {"fields": {"Texto": "no card"}, "delete_cards": delete_cards}
+        note_path(note),
+        {
+            "fields": {"Texto": "no card"},
+            "delete_cards": [card["id"] for card in note["cards"]] if delete_cards else [],
+        },
     )
 
     assert problem(response) == (422, "note_without_cards")
@@ -622,25 +631,27 @@ async def test_ac_wp107_a_note_is_never_left_without_cards(api: Api, *, delete_c
     assert len(await history(api)) == 3
 
 
-@pytest.mark.parametrize("body", [{"delete_cards": True}, {"tags": [], "delete_cards": True}])
+@pytest.mark.parametrize("body", [{}, {"tags": []}])
 async def test_ac_wp107_delete_cards_alone_deletes_nothing(
     api: Api, body: dict[str, object]
 ) -> None:
     deck = await api.deck("deck")
     note = await studied_cloze(api, deck)
 
-    response = await api.patch(note_path(note), body)
+    response = await api.patch(
+        note_path(note), body | {"delete_cards": [card["id"] for card in note["cards"]]}
+    )
 
     assert response.status_code == 200
     assert response.json()["cards"] == note["cards"]
     assert len(await history(api)) == 3
 
 
-async def test_ac_wp107_delete_cards_is_a_boolean(api: Api) -> None:
+async def test_wp108_delete_cards_requires_a_list_of_ids(api: Api) -> None:
     deck = await api.deck("deck")
     note = await create(api, deck, basic("a"))
 
-    for value in ("true", 1, None):
+    for value in ("true", 1, None, True, False, ["invalid"]):
         response = await api.patch(note_path(note), {"delete_cards": value})
 
         assert problem(response) == (422, "validation_error")
@@ -738,7 +749,8 @@ async def test_ac_wp107_a_card_added_as_the_first_one_is_deleted_goes_to_its_dec
     await api.patch(card_path(note["cards"][1]), {"deck_id": two["id"]})
 
     response = await api.patch(
-        note_path(note), {"fields": {"Texto": "{{c2::b}} {{c3::c}}"}, "delete_cards": True}
+        note_path(note),
+        {"fields": {"Texto": "{{c2::b}} {{c3::c}}"}, "delete_cards": [note["cards"][0]["id"]]},
     )
 
     cards = response.json()["cards"]
@@ -767,3 +779,39 @@ async def test_ac_wp107_a_new_note_is_cleaned_and_summed_up_off_the_event_loop(
 
     assert sorted(threads) == ["checksum", "clean_tags", "plan_cards", "sort_text"]
     assert threading.get_ident() not in threads.values()
+
+
+async def test_wp108_a_template_change_requires_new_confirmation(api: Api) -> None:
+    deck = await api.deck("deck")
+    kind = await api.created(
+        NOTE_TYPES,
+        {
+            "name": "Three",
+            "fields": [{"name": name} for name in ("A", "B", "C")],
+            "templates": [
+                {"name": name, "front": "{{" + name + "}}", "back": "ok"}
+                for name in ("A", "B", "C")
+            ],
+        },
+    )
+    note = await create(
+        api, deck, {"note_type": kind["id"], "fields": {"A": "a", "B": "b", "C": "c"}}
+    )
+    for card in note["cards"]:
+        await api.site.change(ANSWERED, user=await api.user_id(), card=UUID(card["id"]))
+    first, second, third = (card["id"] for card in note["cards"])
+    change = {"fields": {"B": ""}}
+    initial = await api.patch(note_path(note), change)
+    assert lost(initial) == [(["cards", second], "edit_empties_card")]
+    templates = kind["templates"]
+    templates[2]["front"] = "{{B}}"
+    updated = await api.patch(f"{NOTE_TYPES}/{kind['id']}", {"templates": templates})
+    assert updated.status_code == 200, updated.text
+    refused = await api.patch(note_path(note), change | {"delete_cards": [second]})
+    assert problem(refused) == (422, "edit_empties_card")
+    assert lost(refused) == [(["cards", id_], "edit_empties_card") for id_ in (second, third)]
+    assert await reread(api, note) == note
+    assert await history(api) == {first, second, third}
+    saved = await api.patch(note_path(note), change | {"delete_cards": [second, third]})
+    assert saved.json()["cards"] == [note["cards"][0]]
+    assert await history(api) == {first}

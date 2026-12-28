@@ -62,8 +62,9 @@ In production: `docker compose exec api myjcard-jobs create-user`.
 
 - `POST /decks/{id}/notes` sends every field of the note type by its name; `PATCH /notes/{id}` sends only the ones that change. Text is stored as written, with `\n` line breaks.
 - The first field may not repeat in another note of the same type (409 `duplicate_note`) unless the type allows duplicates.
-- A note has at most 100 cards and 50 tags. A change that would leave an existing card without front gives 422 `edit_empties_card`, with one entry per card; with `delete_cards: true` those cards and their history are deleted.
+- A note has at most 100 cards and 50 tags. A change that would leave an existing card without front gives 422 `edit_empties_card`, with one entry per card; repeat with the confirmed ids in `delete_cards`. Only listed cards whose fronts become empty are deleted with their history.
 - A note is rendered without a database connection; if its type or the note changes meanwhile, it is rendered again, at most 3 times, then 409 `conflict`.
+- Each card reports `buried` for the current study day, including on a retry.
 - `PATCH /cards/{id}` suspends, buries until the next study day, moves or resets a card. It needs the `version` of the card, which comes with its note.
 - `GET /notes?q=` takes words, `deck:`, `tag:`, `note:`, `is:new`, `is:due`, `is:suspended`, `has:image`, `has:audio` and `prop:lapses>3`, with `-` to negate and quotes to join words.
 - A search takes at most 3 s (422 `search_too_slow`) and one user runs two at a time; the next one waits up to 3 s, then 409 `conflict`.

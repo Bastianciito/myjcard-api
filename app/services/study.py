@@ -5,7 +5,6 @@ from datetime import date, datetime, timedelta
 from itertools import batched
 from typing import Any
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy import func
@@ -18,7 +17,6 @@ from app.domain.queue import (
     NewReviewMix,
     StudiedCard,
     build_queue,
-    logical_day,
 )
 from app.domain.refusals import Refusal, conflict
 from app.domain.scheduling import (
@@ -102,6 +100,7 @@ class StudyCard:
     version: int
     state: str
     due: datetime | None
+    buried: bool
     front: str
     back: str
     css: str
@@ -125,6 +124,7 @@ class ScheduledCard:
     version: int
     state: str
     due: datetime | None
+    buried: bool
     interval_days: int
     reps: int
     lapses: int
@@ -259,6 +259,7 @@ def _shown(item: _Loaded, now: datetime) -> StudyCard:
         version=card.version,
         state=CardState(card.state).name.lower(),
         due=card.due,
+        buried=False,
         front=rendered.front,
         back=rendered.back,
         css=parts.css,
@@ -284,7 +285,7 @@ async def _parts_of(note_types: NoteTypes, row: NoteTypeRow) -> _NoteTypeParts:
     )
 
 
-def _scheduled(card: CardRow) -> ScheduledCard:
+def _scheduled(card: CardRow, today: date) -> ScheduledCard:
     return ScheduledCard(
         card_id=card.id,
         note_id=card.note_id,
@@ -296,6 +297,7 @@ def _scheduled(card: CardRow) -> ScheduledCard:
         reps=card.reps,
         lapses=card.lapses,
         suspended=card.suspended,
+        buried=card.buried_until is not None and card.buried_until > today,
     )
 
 
@@ -372,7 +374,9 @@ def _bury_siblings(
     return buried
 
 
-def _first_result(log: ReviewLogRow, note_id: UUID) -> tuple[ScheduledCard, bool, list[UUID]]:
+def _first_result(
+    log: ReviewLogRow, note_id: UUID, *, is_buried: bool
+) -> tuple[ScheduledCard, bool, list[UUID]]:
     answer: dict[str, Any] = log.snapshot_before["answer"]  # type: ignore[assignment]
     card = ScheduledCard(
         card_id=log.card_id,
@@ -385,6 +389,7 @@ def _first_result(log: ReviewLogRow, note_id: UUID) -> tuple[ScheduledCard, bool
         reps=answer["reps"],
         lapses=answer["lapses"],
         suspended=answer["suspended"],
+        buried=is_buried,
     )
     return card, answer["leech"], [UUID(item["card_id"]) for item in answer["buried"]]
 
@@ -446,7 +451,7 @@ async def _record(
         state_to=CardState(card.state).name.lower(),
         interval_days=card.interval_days,
     )
-    return _scheduled(card), leech, [UUID(str(item["card_id"])) for item in buried]
+    return _scheduled(card, day.date), leech, [UUID(str(item["card_id"])) for item in buried]
 
 
 async def _hold_last_answer(
@@ -494,7 +499,9 @@ class StudyService:
             new_review_mix=mix,
         )
         chosen = [card.card_id for card in queue.cards[:limit]]
-        return StudyBatch(await self._render(user_id, chosen, settings, now), counts)
+        return StudyBatch(
+            await self._render(user_id, chosen, settings, now, today.day.date), counts
+        )
 
     async def _render(
         self,
@@ -502,6 +509,7 @@ class StudyService:
         card_ids: Sequence[UUID],
         settings: Mapping[UUID, DeckSettings],
         now: datetime,
+        today: date,
     ) -> list[StudyCard]:
         batch = _Batch(now)
         known: dict[UUID, _NoteTypeParts] = {}
@@ -517,7 +525,9 @@ class StudyService:
             loaded = [
                 _Loaded(card, note, known[type_id], settings[card.deck_id])
                 for card, note, type_id in (found[key] for key in chunk if key in found)
-                if card.deck_id in settings and card.template_id in known[type_id].templates
+                if card.deck_id in settings
+                and card.template_id in known[type_id].templates
+                and not _queued(card, card.id).is_set_aside(today)
             ]
             await asyncio.to_thread(batch.render, loaded)
             if batch.full:
@@ -532,16 +542,20 @@ class StudyService:
                 repository = Study(session, user_id)
                 first = await repository.answer_of(answer.client_review_id)
                 if first is not None:
-                    log, note_id = first
+                    log, note_id, until = first
                     if (log.card_id, log.rating) != (answer.card_id, answer.rating.value):
                         raise _review_id_reused()
-                    card, leech, buried = _first_result(log, note_id)
+                    card, leech, buried = _first_result(
+                        log,
+                        note_id,
+                        is_buried=until is not None and until > study.day(self.clock()).date,
+                    )
                 else:
                     note_of_card = await repository.note_of(answer.card_id)
                     if note_of_card is None:
                         raise card_not_found()
                     now = self.clock()
-                    day = _day(study, now)
+                    day = study.day(now)
                     card, leech, buried = await _record(repository, note_of_card, answer, now, day)
         counts = await self._counts(user_id, answer.deck_id or card.deck_id, study)
         return ReviewResult(
@@ -559,12 +573,12 @@ class StudyService:
                 await _check_deck(session, user_id, deck_id)
                 repository = Study(session, user_id)
                 now = self.clock()
-                day = _day(study, now)
+                day = study.day(now)
                 log, note, cards = await _hold_last_answer(repository, day)
                 card = cards[log.card_id]
                 _undo(log, note, cards, card, now)
                 rating, client_review_id = Rating(log.rating), log.client_review_id
-                undone = _scheduled(card)
+                undone = _scheduled(card, day.date)
         logger.info("review.undone", rating=rating.value)
         counts = await self._counts(user_id, deck_id or undone.deck_id, study)
         return UndoResult(
@@ -600,10 +614,6 @@ def _undo(
         sibling.buried_until = None if item["was"] is None else date.fromisoformat(item["was"])
         sibling.version += 1
     log.undone_at = now
-
-
-def _day(study: StudyClock, now: datetime) -> LogicalDay:
-    return logical_day(now, ZoneInfo(study.timezone), study.day_start_hour)
 
 
 async def _check_deck(session: AsyncSession, user_id: UUID, deck_id: UUID | None) -> None:

@@ -72,6 +72,9 @@ class StudyClock:
     timezone: str
     day_start_hour: int
 
+    def day(self, now: datetime) -> LogicalDay:
+        return logical_day(now, ZoneInfo(self.timezone), self.day_start_hour)
+
 
 @dataclass(frozen=True, slots=True)
 class Today:
@@ -81,7 +84,7 @@ class Today:
 
 
 async def today_of(decks: Decks, study: StudyClock, now: datetime) -> Today:
-    day = logical_day(now, ZoneInfo(study.timezone), study.day_start_hour)
+    day = study.day(now)
     answered = await decks.answered(day.start, day.end)
     tree = DeckTree(
         StudyDeck(

@@ -1,6 +1,6 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -162,9 +162,11 @@ class Study:
         )
         return {card.id: card for card in await self._session.scalars(query)}
 
-    async def answer_of(self, client_review_id: UUID) -> tuple[ReviewLogRow, UUID] | None:
+    async def answer_of(
+        self, client_review_id: UUID
+    ) -> tuple[ReviewLogRow, UUID, date | None] | None:
         query = (
-            select(ReviewLogRow, CardRow.note_id)
+            select(ReviewLogRow, CardRow.note_id, CardRow.buried_until)
             .join(CardRow, CardRow.id == ReviewLogRow.card_id)
             .where(
                 ReviewLogRow.user_id == self._user_id,
@@ -172,7 +174,7 @@ class Study:
             )
         )
         found = (await self._session.execute(query)).one_or_none()
-        return None if found is None else (found[0], found[1])
+        return None if found is None else (found[0], found[1], found[2])
 
     async def last_undoable(
         self, start: datetime, end: datetime

@@ -71,7 +71,9 @@ class NoteUpdate(RequestModel):
     )
     delete_cards: list[UUID] = Field(
         default_factory=list,
-        description="Confirmed card ids. Only listed cards left without a front lose their history.",
+        description=(
+            "Confirmed card ids. Only listed cards left without a front lose their history."
+        ),
     )
 
 
@@ -128,8 +130,8 @@ class NoteList(BaseModel):
     next_cursor: str | None
 
 
-def _notes(request: Request) -> NoteService:
-    return NoteService(request.app.state.session_factory, request.app.state.clock)
+def _notes(request: Request, access: Access) -> NoteService:
+    return NoteService(request.app.state.session_factory, request.app.state.clock, _study(access))
 
 
 def _study(access: Access) -> StudyClock:
@@ -160,7 +162,7 @@ def _card(card: Card) -> CardDetail:
 async def create_note(
     deck_id: EntityId, note: NoteCreate, access: Writer, request: Request, response: Response
 ) -> NoteDetail:
-    created = await _notes(request).create(
+    created = await _notes(request, access).create(
         access.user.id,
         deck_id,
         NewNote(note_type=note.note_type, fields=note.fields, tags=note.tags),
@@ -193,12 +195,11 @@ async def list_notes(
     cursor: Cursor = None,
     limit: PageLimit = DEFAULT_PAGE,
 ) -> NoteList:
-    found = await _notes(request).page(
+    found = await _notes(request, access).page(
         access.user.id,
         q,
         after_of(cursor),
         limit + 1,
-        _study(access),
         request.app.state.search_turns,
     )
     items, next_cursor = page_of(found, limit)
@@ -217,7 +218,7 @@ async def list_notes(
 async def get_note(
     note_id: EntityId, access: Reader, request: Request, response: Response
 ) -> NoteDetail:
-    note = await _notes(request).get(access.user.id, note_id)
+    note = await _notes(request, access).get(access.user.id, note_id)
     response.headers["ETag"] = etag(note.version)
     return _detail(note)
 
@@ -244,14 +245,14 @@ async def change_note(  # noqa: PLR0913, PLR0917
     response: Response,
 ) -> NoteDetail:
     sent = note.model_fields_set
-    changed = await _notes(request).change(
+    changed = await _notes(request, access).change(
         access.user.id,
         note_id,
         precondition(if_match),
         NoteChanges(
             fields=note.fields if "fields" in sent else None,
             tags=note.tags if "tags" in sent else None,
-            delete_cards=note.delete_cards,
+            delete_cards=frozenset(note.delete_cards),
         ),
     )
     response.headers["ETag"] = etag(changed.version)
@@ -268,7 +269,7 @@ async def change_note(  # noqa: PLR0913, PLR0917
     responses=resource_responses(400, 401, 403, 404, 409, 422),
 )
 async def delete_note(note_id: EntityId, access: Writer, request: Request) -> None:
-    await _notes(request).delete(access.user.id, note_id)
+    await _notes(request, access).delete(access.user.id, note_id)
 
 
 @router.patch(

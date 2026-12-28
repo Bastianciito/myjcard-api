@@ -244,3 +244,20 @@ async def test_ac_wp107_the_answers_of_today_still_count_after_a_reset(api: Api)
     assert (await stats(api, deck))["new"] == 0
     [(logs,)] = await api.site.rows("SELECT count(*) FROM app.review_logs")
     assert logs == 1
+
+
+async def test_wp108_buried_follows_the_user_day_on_note_and_card(api: Api) -> None:
+    deck = await api.deck("deck")
+    note = await create(api, deck, basic("day"))
+    card = note["cards"][0]
+    assert card["buried"] is False
+    await api.site.change("UPDATE app.users SET timezone = 'Pacific/Auckland', day_start_hour = 4")
+    buried = await changed(api, card, {"buried": True})
+    assert buried["buried"] is True
+    api.site.clock.advance(hours=2, minutes=59)
+    edited = await api.patch(note_path(note), {"tags": ["x"]})
+    assert edited.json()["cards"][0]["buried"] is True
+    api.site.clock.advance(minutes=1)
+    expired = (await reread(api, note))["cards"][0]
+    assert expired["buried_until"] == "2026-12-26"
+    assert expired["buried"] is False

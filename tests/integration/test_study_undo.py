@@ -137,6 +137,7 @@ async def test_wp108_undo_keeps_what_was_done_to_the_card_afterwards(api: Api) -
     result = (await api.post(UNDO, {"deck_id": other["id"]})).json()
 
     moved = await stored_card(api, card["id"])
+    assert result["card"]["buried"] is True
     assert result["card"]["state"] == "new"
     assert (str(moved[12]), moved[10], str(moved[11])) == (other["id"], True, "2026-12-26")
     assert (await stored_card(api, sibling["id"]))[11] is None

@@ -338,3 +338,15 @@ async def test_wp108_review_uses_the_steps_of_the_preset(api: Api) -> None:
     result = await review(api, card, GOOD)
 
     assert result["card"]["due"] == "2026-12-25T13:00:00Z"
+
+
+async def test_wp108_study_returns_current_burial_on_replay(api: Api) -> None:
+    deck = await api.deck("deck")
+    card = await a_card(api, deck)
+    assert (await batch(api, deck))["cards"][0]["buried"] is False
+    body = answer(card)
+    first = (await api.post(REVIEWS, body)).json()
+    assert first["card"]["buried"] is False
+    await api.patch(card_path(card), {"buried": True})
+    replay = (await api.post(REVIEWS, body)).json()
+    assert replay["card"] == first["card"] | {"buried": True}
