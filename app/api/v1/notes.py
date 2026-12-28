@@ -69,12 +69,9 @@ class NoteUpdate(RequestModel):
     tags: list[str] = Field(
         default_factory=list, description=f"{TAGS} All the tags; absent keeps them."
     )
-    delete_cards: StrictBool = Field(
-        default=False,
-        description=(
-            "True deletes, with their review history, the cards that the change would leave "
-            "without front."
-        ),
+    delete_cards: list[UUID] = Field(
+        default_factory=list,
+        description="Confirmed card ids. Only listed cards left without a front lose their history.",
     )
 
 
@@ -100,6 +97,7 @@ class CardDetail(BaseModel):
     lapses: int
     last_review: datetime | None
     suspended: bool
+    buried: bool = Field(description="Buried for the current study day.")
     buried_until: date | None
     version: int
 
@@ -230,7 +228,7 @@ async def get_note(
     description=(
         "Cards that stay keep their study history and new ones go to the deck of the first card. "
         "A change that would leave existing cards without front is refused with one entry in "
-        "`errors` for each, unless `delete_cards` is true. "
+        "`errors` for each, unless `delete_cards` includes all their ids. "
         f"Errors: {WRITE_ERRORS}404 `note_not_found`, 409 `duplicate_note` or `conflict`, "
         "412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, "
         f"`edit_empties_card`, {CONTENT_ERRORS}."

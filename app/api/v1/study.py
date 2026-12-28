@@ -56,6 +56,7 @@ class StudyCard(BaseModel):
     version: int = Field(description="To send back as `card_version` with the answer.")
     state: State
     due: datetime | None
+    buried: bool = Field(description="Buried for the current study day.")
     front: str = Field(description="Safe HTML made by the API.")
     back: str = Field(description="Safe HTML made by the API.")
     css: str = Field(description="CSS of the note type.")
@@ -77,6 +78,7 @@ class ScheduledCard(BaseModel):
     version: int
     state: State
     due: datetime | None
+    buried: bool = Field(description="Buried for the current study day.")
     interval_days: int
     reps: int
     lapses: int

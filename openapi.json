@@ -39,6 +39,11 @@
       },
       "CardDetail": {
         "properties": {
+          "buried": {
+            "description": "Buried for the current study day.",
+            "title": "Buried",
+            "type": "boolean"
+          },
           "buried_until": {
             "anyOf": [
               {
@@ -144,6 +149,7 @@
           "lapses",
           "last_review",
           "suspended",
+          "buried",
           "buried_until",
           "version"
         ],
@@ -1045,10 +1051,13 @@
         "additionalProperties": false,
         "properties": {
           "delete_cards": {
-            "default": false,
-            "description": "True deletes, with their review history, the cards that the change would leave without front.",
+            "description": "Confirmed card ids. Only listed cards left without a front lose their history.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
             "title": "Delete Cards",
-            "type": "boolean"
+            "type": "array"
           },
           "fields": {
             "additionalProperties": {
@@ -1591,6 +1600,11 @@
       },
       "ScheduledCard": {
         "properties": {
+          "buried": {
+            "description": "Buried for the current study day.",
+            "title": "Buried",
+            "type": "boolean"
+          },
           "card_id": {
             "format": "uuid",
             "title": "Card Id",
@@ -1656,6 +1670,7 @@
           "version",
           "state",
           "due",
+          "buried",
           "interval_days",
           "reps",
           "lapses",
@@ -1724,6 +1739,11 @@
             "title": "Back",
             "type": "string"
           },
+          "buried": {
+            "description": "Buried for the current study day.",
+            "title": "Buried",
+            "type": "boolean"
+          },
           "card_id": {
             "format": "uuid",
             "title": "Card Id",
@@ -1788,6 +1808,7 @@
           "version",
           "state",
           "due",
+          "buried",
           "front",
           "back",
           "css",
@@ -3961,7 +3982,7 @@
         ]
       },
       "patch": {
-        "description": "Cards that stay keep their study history and new ones go to the deck of the first card. A change that would leave existing cards without front is refused with one entry in `errors` for each, unless `delete_cards` is true. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "description": "Cards that stay keep their study history and new ones go to the deck of the first card. A change that would leave existing cards without front is refused with one entry in `errors` for each, unless `delete_cards` includes all their ids. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "change_note_api_v1_notes__note_id__patch",
         "parameters": [
           {
