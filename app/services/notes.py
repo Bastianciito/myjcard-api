@@ -3,7 +3,6 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy import func
@@ -11,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain.note_rules import CardPlan, checksum, clean_tags, plan_cards, read_fields, sort_text
 from app.domain.note_type_rules import TemplateSource
-from app.domain.queue import LEARN_AHEAD, logical_day
+from app.domain.queue import LEARN_AHEAD
 from app.domain.refusals import FieldIssue, Precondition, Refusal, conflict, invalid, not_found
 from app.domain.scheduling import CardState
 from app.domain.search import Condition, InDeck, SearchError, parse_query
@@ -70,6 +69,7 @@ class Card:
     lapses: int
     last_review: datetime | None
     suspended: bool
+    buried: bool
     buried_until: date | None
     version: int
 
@@ -108,7 +108,7 @@ class NewNote:
 class NoteChanges:
     fields: Mapping[str, str] | None
     tags: Sequence[str] | None
-    delete_cards: bool = False
+    delete_cards: frozenset[UUID] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,7 +182,7 @@ class _PreparedChange:
     tags: Sequence[str] | None
 
 
-def described_card(row: CardRow) -> Card:
+def described_card(row: CardRow, today: date | None) -> Card:
     return Card(
         row.id,
         row.note_id,
@@ -196,18 +196,21 @@ def described_card(row: CardRow) -> Card:
         row.lapses,
         row.last_review,
         row.suspended,
+        today is not None and row.buried_until is not None and row.buried_until > today,
         row.buried_until,
         row.version,
     )
 
 
-def _described(row: NoteRow, fields: Mapping[str, str], cards: Sequence[CardRow]) -> Note:
+def _described(
+    row: NoteRow, fields: Mapping[str, str], cards: Sequence[CardRow], today: date | None
+) -> Note:
     return Note(
         row.id,
         row.note_type_id,
         fields,
         row.tags,
-        [described_card(card) for card in cards],
+        [described_card(card, today) for card in cards],
         row.version,
         row.created_at,
         row.updated_at,
@@ -294,7 +297,7 @@ async def store_note(
         }
     )
     await _add_cards(session, user_id, row.id, deck_id, note.content.plan)
-    return _described(row, note.content.values, await Cards(session, user_id).of_note(row.id))
+    return _described(row, note.content.values, await Cards(session, user_id).of_note(row.id), None)
 
 
 async def _prepare_change(
@@ -331,7 +334,8 @@ async def _store_change(  # noqa: PLR0913
     expected: Precondition,
     change: _PreparedChange,
     *,
-    delete_cards: bool,
+    delete_cards: frozenset[UUID],
+    today: date,
 ) -> Note | None:
     notes = Notes(session, user_id)
     note_type = await NoteTypes(session, user_id).get(change.note_type.id, share=True)
@@ -350,7 +354,7 @@ async def _store_change(  # noqa: PLR0913
         kept = {CardPlan(card.template_id, card.ord) for card in existing}
         emptied = [card for card in existing if CardPlan(card.template_id, card.ord) not in planned]
         added = [card for card in change.content.plan if card not in kept]
-        if emptied and not delete_cards:
+        if any(card.id not in delete_cards for card in emptied):
             raise _edit_empties_card(emptied)
         for column, value in change.content.columns.items():
             setattr(row, column, value)
@@ -365,7 +369,7 @@ async def _store_change(  # noqa: PLR0913
         await _add_cards(session, user_id, row.id, existing[0].deck_id, added)
     await session.refresh(row)
     values = change.note_type.schema.by_name(row.fields)
-    return _described(row, values, await cards.of_note(row.id))
+    return _described(row, values, await cards.of_note(row.id), today)
 
 
 def _search(query: str) -> tuple[Condition, ...]:
@@ -392,6 +396,7 @@ async def _deck_path(
 class NoteService:
     sessions: async_sessionmaker[AsyncSession]
     clock: Clock
+    study: StudyClock
 
     async def create(self, user_id: UUID, deck_id: UUID, new: NewNote) -> Note:
         for _ in range(ATTEMPTS):
@@ -404,18 +409,17 @@ class NoteService:
                 return note
         raise _kept_changing()
 
-    async def page(  # noqa: PLR0913, PLR0917
+    async def page(
         self,
         user_id: UUID,
         query: str,
         after: UUID | None,
         size: int,
-        study: StudyClock,
         turns: SearchTurns,
     ) -> list[NoteSummary]:
         conditions = _search(query)
         now = self.clock()
-        day = logical_day(now, ZoneInfo(study.timezone), study.day_start_hour)
+        day = self.study.day(now)
         window = Window(day.date, day.start, day.end, now + LEARN_AHEAD)
         async with turns.turn(user_id) as deadline, self.sessions() as session:
             decks = Decks(session, user_id)
@@ -439,7 +443,7 @@ class NoteService:
             fields = await note_types.fields_of([row.note_type_id])
             cards = await Cards(session, user_id).of_note(row.id)
         values = {field.name: row.fields.get(str(field.id), "") for field in fields}
-        return _described(row, values, cards)
+        return _described(row, values, cards, self.study.day(self.clock()).date)
 
     async def change(
         self, user_id: UUID, note_id: UUID, expected: Precondition, changes: NoteChanges
@@ -455,6 +459,7 @@ class NoteService:
                         expected,
                         prepared,
                         delete_cards=changes.delete_cards,
+                        today=self.study.day(self.clock()).date,
                     )
             if note is not None:
                 logger.info("note.changed")

@@ -1,9 +1,12 @@
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from enum import IntEnum
 
 MAX_INTERVAL_DAYS = 36_500
 MIN_DESIRED_RETENTION = 0.001
+MIN_DIFFICULTY = 1
+MAX_DIFFICULTY = 10
 
 
 class CardState(IntEnum):
@@ -43,6 +46,10 @@ class CardSchedState:
             raise ValueError("step is required in learning and relearning, and only there")
         if self.step is not None and self.step < 0:
             raise ValueError("step must not be negative")
+        if self.stability is not None and not 0 < self.stability < math.inf:
+            raise ValueError("stability must be finite and above 0")
+        if self.difficulty is not None and not MIN_DIFFICULTY <= self.difficulty <= MAX_DIFFICULTY:
+            raise ValueError(f"difficulty must be from {MIN_DIFFICULTY} to {MAX_DIFFICULTY}")
         if self.last_review is not None and self.last_review.utcoffset() is None:
             raise ValueError("last_review must have a time zone")
 

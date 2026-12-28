@@ -186,3 +186,13 @@ def test_ac_wp008_non_ascii_text_is_exported_as_utf8_in_an_ascii_locale(tmp_path
     exported = (tmp_path / "openapi.json").read_bytes()
     assert "español 猫".encode() in exported
     assert "EncodingWarning" not in result.stderr
+
+
+def test_wp108_card_state_and_delete_confirmation_contract() -> None:
+    models = json.loads(render_openapi())["components"]["schemas"]
+    for name in ("CardDetail", "StudyCard", "ScheduledCard"):
+        assert "buried" in models[name]["required"]
+        assert models[name]["properties"]["buried"]["type"] == "boolean"
+    deletion = models["NoteUpdate"]["properties"]["delete_cards"]
+    assert deletion["type"] == "array"
+    assert deletion["items"]["format"] == "uuid"

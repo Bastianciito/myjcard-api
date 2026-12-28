@@ -70,3 +70,29 @@ def test_ac1_last_review_needs_a_time_zone() -> None:
     assert CardSchedState(fuzz_seed=1, last_review=aware).last_review == aware
     with pytest.raises(ValueError, match="last_review"):
         CardSchedState(fuzz_seed=1, last_review=aware.replace(tzinfo=None))
+
+
+@pytest.mark.parametrize(
+    "memory",
+    [
+        {"stability": 0.0},
+        {"stability": -1.0},
+        {"stability": float("inf")},
+        {"stability": float("nan")},
+        {"difficulty": 0.999},
+        {"difficulty": 10.001},
+        {"difficulty": float("nan")},
+    ],
+)
+def test_wp108_memory_that_is_not_finite_or_out_of_range_is_refused(
+    memory: dict[str, Any],
+) -> None:
+    with pytest.raises(ValueError, match=next(iter(memory))):
+        CardSchedState(fuzz_seed=1, state=CardState.REVIEW, **memory)
+
+
+def test_wp108_the_limits_of_memory_are_accepted() -> None:
+    for stability, difficulty in ((5e-324, 1.0), (1e308, 10.0)):
+        CardSchedState(
+            fuzz_seed=1, state=CardState.REVIEW, stability=stability, difficulty=difficulty
+        )

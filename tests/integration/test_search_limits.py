@@ -124,6 +124,10 @@ async def test_ac_wp107_two_searches_run_at_once_and_the_third_waits_without_a_c
     assert [response.status_code for response in responses] == [200, 200, 200]
 
 
+def test_wp108_a_search_waits_3_seconds_for_its_turn() -> None:
+    assert search_turns.TURN_WAIT_SECONDS == 3.0
+
+
 async def test_ac_wp107_a_search_that_waits_too_long_for_its_turn_is_a_conflict(
     shared_api: Api, monkeypatch: pytest.MonkeyPatch
 ) -> None:

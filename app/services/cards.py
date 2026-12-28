@@ -1,12 +1,10 @@
 from dataclasses import dataclass
 from datetime import timedelta
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.domain.queue import logical_day
 from app.domain.refusals import Precondition, Refusal, not_found
 from app.domain.scheduling import CardState
 from app.infra.db.study_models import CardRow
@@ -68,14 +66,12 @@ class CardService:
                 await self._place(session, user_id, row, changes)
                 if changes.suspended is not None:
                     row.suspended = changes.suspended
+                today = study.day(self.clock()).date
                 if changes.buried is not None:
-                    today = logical_day(
-                        self.clock(), ZoneInfo(study.timezone), study.day_start_hour
-                    ).date
                     row.buried_until = today + timedelta(days=1) if changes.buried else None
                 row.version += 1
         logger.info("card.changed")
-        return described_card(row)
+        return described_card(row, today)
 
     async def _place(
         self, session: AsyncSession, user_id: UUID, row: CardRow, changes: CardChanges

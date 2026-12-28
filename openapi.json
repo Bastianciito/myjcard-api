@@ -9,8 +9,41 @@
         "title": "Algorithm",
         "type": "string"
       },
+      "AnswerIntervals": {
+        "properties": {
+          "again": {
+            "title": "Again",
+            "type": "integer"
+          },
+          "easy": {
+            "title": "Easy",
+            "type": "integer"
+          },
+          "good": {
+            "title": "Good",
+            "type": "integer"
+          },
+          "hard": {
+            "title": "Hard",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "again",
+          "hard",
+          "good",
+          "easy"
+        ],
+        "title": "AnswerIntervals",
+        "type": "object"
+      },
       "CardDetail": {
         "properties": {
+          "buried": {
+            "description": "Buried for the current study day.",
+            "title": "Buried",
+            "type": "boolean"
+          },
           "buried_until": {
             "anyOf": [
               {
@@ -116,10 +149,37 @@
           "lapses",
           "last_review",
           "suspended",
+          "buried",
           "buried_until",
           "version"
         ],
         "title": "CardDetail",
+        "type": "object"
+      },
+      "CardSound": {
+        "properties": {
+          "hint": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number of the hint that holds it, or null.",
+            "title": "Hint"
+          },
+          "media_id": {
+            "title": "Media Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "media_id",
+          "hint"
+        ],
+        "title": "CardSound",
         "type": "object"
       },
       "CardUpdate": {
@@ -991,10 +1051,13 @@
         "additionalProperties": false,
         "properties": {
           "delete_cards": {
-            "default": false,
-            "description": "True deletes, with their review history, the cards that the change would leave without front.",
+            "description": "Confirmed card ids. Only listed cards left without a front lose their history.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
             "title": "Delete Cards",
-            "type": "boolean"
+            "type": "array"
           },
           "fields": {
             "additionalProperties": {
@@ -1437,6 +1500,185 @@
         "title": "Problem",
         "type": "object"
       },
+      "Rating": {
+        "enum": [
+          1,
+          2,
+          3,
+          4
+        ],
+        "title": "Rating",
+        "type": "integer"
+      },
+      "ReviewRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "card_id": {
+            "format": "uuid",
+            "title": "Card Id",
+            "type": "string"
+          },
+          "card_version": {
+            "description": "The `version` of the card that was answered.",
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Card Version",
+            "type": "integer"
+          },
+          "client_review_id": {
+            "description": "Made by the client for this answer, and repeated in every retry of it.",
+            "format": "uuid",
+            "title": "Client Review Id",
+            "type": "string"
+          },
+          "deck_id": {
+            "description": "Deck whose counters come back; absent takes the deck of the card.",
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "duration_ms": {
+            "maximum": 86400000.0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "rating": {
+            "$ref": "#/components/schemas/Rating",
+            "description": "1 again, 2 hard, 3 good, 4 easy."
+          }
+        },
+        "required": [
+          "card_id",
+          "card_version",
+          "rating",
+          "client_review_id",
+          "duration_ms"
+        ],
+        "title": "ReviewRequest",
+        "type": "object"
+      },
+      "ReviewResult": {
+        "properties": {
+          "buried_card_ids": {
+            "description": "Siblings that this answer buried.",
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Buried Card Ids",
+            "type": "array"
+          },
+          "card": {
+            "$ref": "#/components/schemas/ScheduledCard",
+            "description": "The card as the answer left it."
+          },
+          "client_review_id": {
+            "format": "uuid",
+            "title": "Client Review Id",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StudyCounts",
+            "description": "Cards of the deck that wait today, as in `/decks/{deck_id}/stats`."
+          },
+          "leech": {
+            "description": "True when this answer marked the note as a leech.",
+            "title": "Leech",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "client_review_id",
+          "card",
+          "leech",
+          "buried_card_ids",
+          "counts"
+        ],
+        "title": "ReviewResult",
+        "type": "object"
+      },
+      "ScheduledCard": {
+        "properties": {
+          "buried": {
+            "description": "Buried for the current study day.",
+            "title": "Buried",
+            "type": "boolean"
+          },
+          "card_id": {
+            "format": "uuid",
+            "title": "Card Id",
+            "type": "string"
+          },
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "interval_days": {
+            "title": "Interval Days",
+            "type": "integer"
+          },
+          "lapses": {
+            "title": "Lapses",
+            "type": "integer"
+          },
+          "note_id": {
+            "format": "uuid",
+            "title": "Note Id",
+            "type": "string"
+          },
+          "reps": {
+            "title": "Reps",
+            "type": "integer"
+          },
+          "state": {
+            "enum": [
+              "new",
+              "learning",
+              "review",
+              "relearning"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "suspended": {
+            "title": "Suspended",
+            "type": "boolean"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "card_id",
+          "note_id",
+          "deck_id",
+          "version",
+          "state",
+          "due",
+          "buried",
+          "interval_days",
+          "reps",
+          "lapses",
+          "suspended"
+        ],
+        "title": "ScheduledCard",
+        "type": "object"
+      },
       "Scope": {
         "enum": [
           "decks:read",
@@ -1449,6 +1691,157 @@
         ],
         "title": "Scope",
         "type": "string"
+      },
+      "StudyBatch": {
+        "properties": {
+          "cards": {
+            "description": "In the order to study them.",
+            "items": {
+              "$ref": "#/components/schemas/StudyCard"
+            },
+            "title": "Cards",
+            "type": "array"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StudyCounts",
+            "description": "Cards of the deck that wait today, as in `/decks/{deck_id}/stats`."
+          }
+        },
+        "required": [
+          "cards",
+          "counts"
+        ],
+        "title": "StudyBatch",
+        "type": "object"
+      },
+      "StudyCard": {
+        "properties": {
+          "audio_back": {
+            "items": {
+              "$ref": "#/components/schemas/CardSound"
+            },
+            "title": "Audio Back",
+            "type": "array"
+          },
+          "audio_front": {
+            "items": {
+              "$ref": "#/components/schemas/CardSound"
+            },
+            "title": "Audio Front",
+            "type": "array"
+          },
+          "autoplay_audio": {
+            "title": "Autoplay Audio",
+            "type": "boolean"
+          },
+          "back": {
+            "description": "Safe HTML made by the API.",
+            "title": "Back",
+            "type": "string"
+          },
+          "buried": {
+            "description": "Buried for the current study day.",
+            "title": "Buried",
+            "type": "boolean"
+          },
+          "card_id": {
+            "format": "uuid",
+            "title": "Card Id",
+            "type": "string"
+          },
+          "css": {
+            "description": "CSS of the note type.",
+            "title": "Css",
+            "type": "string"
+          },
+          "deck_id": {
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "front": {
+            "description": "Safe HTML made by the API.",
+            "title": "Front",
+            "type": "string"
+          },
+          "intervals": {
+            "$ref": "#/components/schemas/AnswerIntervals",
+            "description": "Seconds that each answer would give now."
+          },
+          "note_id": {
+            "format": "uuid",
+            "title": "Note Id",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "new",
+              "learning",
+              "review",
+              "relearning"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "version": {
+            "description": "To send back as `card_version` with the answer.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "card_id",
+          "note_id",
+          "deck_id",
+          "version",
+          "state",
+          "due",
+          "buried",
+          "front",
+          "back",
+          "css",
+          "audio_front",
+          "audio_back",
+          "autoplay_audio",
+          "intervals"
+        ],
+        "title": "StudyCard",
+        "type": "object"
+      },
+      "StudyCounts": {
+        "properties": {
+          "learning": {
+            "title": "Learning",
+            "type": "integer"
+          },
+          "new": {
+            "title": "New",
+            "type": "integer"
+          },
+          "review": {
+            "title": "Review",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "new",
+          "learning",
+          "review"
+        ],
+        "title": "StudyCounts",
+        "type": "object"
       },
       "TemplateInput": {
         "additionalProperties": false,
@@ -1508,6 +1901,48 @@
           "back"
         ],
         "title": "TemplateUpdate",
+        "type": "object"
+      },
+      "UndoRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "deck_id": {
+            "description": "Deck whose counters come back; absent takes the deck of the card.",
+            "format": "uuid",
+            "title": "Deck Id",
+            "type": "string"
+          }
+        },
+        "title": "UndoRequest",
+        "type": "object"
+      },
+      "UndoResult": {
+        "properties": {
+          "card": {
+            "$ref": "#/components/schemas/ScheduledCard",
+            "description": "The card as it is after undoing."
+          },
+          "client_review_id": {
+            "description": "The one of the answer that was undone.",
+            "format": "uuid",
+            "title": "Client Review Id",
+            "type": "string"
+          },
+          "counts": {
+            "$ref": "#/components/schemas/StudyCounts",
+            "description": "Cards of the deck that wait today, as in `/decks/{deck_id}/stats`."
+          },
+          "rating": {
+            "$ref": "#/components/schemas/Rating"
+          }
+        },
+        "required": [
+          "client_review_id",
+          "rating",
+          "card",
+          "counts"
+        ],
+        "title": "UndoResult",
         "type": "object"
       },
       "User": {
@@ -3547,7 +3982,7 @@
         ]
       },
       "patch": {
-        "description": "Cards that stay keep their study history and new ones go to the deck of the first card. A change that would leave existing cards without front is refused with one entry in `errors` for each, unless `delete_cards` is true. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
+        "description": "Cards that stay keep their study history and new ones go to the deck of the first card. A change that would leave existing cards without front is refused with one entry in `errors` for each, unless `delete_cards` includes all their ids. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `note_not_found`, 409 `duplicate_note` or `conflict`, 412 `precondition_failed`, 413 `content_too_large`, 422 `validation_error`, `edit_empties_card`, `note_fields_mismatch`, `invalid_field_text`, `field_too_long`, `invalid_tag`, `too_many_tags`, `too_many_cards`, `card_too_large`, `note_without_cards`, `template_unclosed_tag`, `template_invalid_tag`, `template_unbalanced_section`, `template_front_side_on_front` or `template_unknown_field`.",
         "operationId": "change_note_api_v1_notes__note_id__patch",
         "parameters": [
           {
@@ -4148,6 +4583,327 @@
         "summary": "Readiness probe",
         "tags": [
           "health"
+        ]
+      }
+    },
+    "/api/v1/study/decks/{deck_id}/next": {
+      "get": {
+        "description": "The batch also ends before the card that would take its HTML and CSS over 2,000,000 characters, but it always has the first card. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected`, 404 `deck_not_found`, 409 `conflict`, 422 `validation_error`.",
+        "operationId": "next_cards_api_v1_study_decks__deck_id__next_get",
+        "parameters": [
+          {
+            "description": "Resource identifier (UUID).",
+            "in": "path",
+            "name": "deck_id",
+            "required": true,
+            "schema": {
+              "description": "Resource identifier (UUID).",
+              "format": "uuid",
+              "title": "Deck Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Maximum number of cards in the batch.",
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "description": "Maximum number of cards in the batch.",
+              "maximum": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyBatch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Next cards to study in a deck and its subdecks",
+        "tags": [
+          "study"
+        ]
+      }
+    },
+    "/api/v1/study/reviews": {
+      "post": {
+        "description": "Everything is saved at once or not at all. A repeat with the same `client_review_id` answers as the first time, with the counters of now. `card_changed` means that the card is not as it was when it was read: read the cards again. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `card_not_found` or `deck_not_found`, 409 `card_changed`, `client_review_id_reused` or `conflict`, 413 `content_too_large`, 422 `validation_error`.",
+        "operationId": "review_card_api_v1_study_reviews_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReviewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Answer a card",
+        "tags": [
+          "study"
+        ]
+      }
+    },
+    "/api/v1/study/undo": {
+      "post": {
+        "description": "Each call undoes one more answer of the current study day. An answer given before the card was reset is never undone. Errors: 400 `ambiguous_credentials`, 401 `unauthorized`, 403 `insufficient_scope`, `origin_rejected` or `csrf_invalid`, 404 `deck_not_found`, 409 `nothing_to_undo` or `conflict`, 413 `content_too_large`, 422 `validation_error`.",
+        "operationId": "undo_review_api_v1_study_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/UndoRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Undo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UndoResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Bad Request"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "413": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Content Too Large"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        },
+        "summary": "Undo the last answer of today",
+        "tags": [
+          "study"
         ]
       }
     }

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.domain.queue import LEARN_AHEAD, DeckTree, StudyDeck, logical_day
+from app.domain.queue import LEARN_AHEAD, DeckTree, LogicalDay, StudyDeck, logical_day
 from app.domain.refusals import Precondition, Refusal, conflict, invalid, not_found
 from app.domain.text_rules import MAX_DECK_DEPTH
 from app.infra.db.study_models import DeckRow
@@ -72,6 +72,38 @@ class StudyClock:
     timezone: str
     day_start_hour: int
 
+    def day(self, now: datetime) -> LogicalDay:
+        return logical_day(now, ZoneInfo(self.timezone), self.day_start_hour)
+
+
+@dataclass(frozen=True, slots=True)
+class Today:
+    tree: DeckTree
+    day: LogicalDay
+    window: Window
+
+
+async def today_of(decks: Decks, study: StudyClock, now: datetime) -> Today:
+    day = study.day(now)
+    answered = await decks.answered(day.start, day.end)
+    tree = DeckTree(
+        StudyDeck(
+            deck_id=deck.deck_id,
+            parent_id=deck.parent_id,
+            new_per_day=deck.new_per_day,
+            reviews_per_day=deck.reviews_per_day,
+            new_answered=answered.get(deck.deck_id, Answered()).new,
+            reviews_answered=answered.get(deck.deck_id, Answered()).reviews,
+        )
+        for deck in await decks.limits()
+    )
+    return Today(tree, day, Window(day.date, day.start, day.end, now + LEARN_AHEAD))
+
+
+async def counts_of(decks: Decks, today: Today, deck_id: UUID) -> DeckCounts:
+    waiting = await decks.waiting(list(today.tree.subtree(deck_id)), today.window)
+    return _capped(today.tree, deck_id, waiting)
+
 
 def _described(row: DeckRow) -> Deck:
     return Deck(row.id, row.name, row.parent_id, row.preset_id, row.version, row.created_at)
@@ -108,33 +140,16 @@ class DeckService:
         async with self.sessions() as session:
             decks = Decks(session, user_id)
             await self._owned(decks, deck_id)
-            tree, window = await self._today(decks, study)
-            waiting = await decks.waiting(list(tree.subtree(deck_id)), window)
-        return _capped(tree, deck_id, waiting)
+            now = self.clock()
+            today = await today_of(decks, study, now)
+            return await counts_of(decks, today, deck_id)
 
     async def all_counts(self, user_id: UUID, study: StudyClock) -> list[tuple[UUID, DeckCounts]]:
         async with self.sessions() as session:
             decks = Decks(session, user_id)
-            tree, window = await self._today(decks, study)
-            waiting = await decks.waiting(tree.decks(), window)
-        return sorted(_all_capped(tree, waiting).items())
-
-    async def _today(self, decks: Decks, study: StudyClock) -> tuple[DeckTree, Window]:
-        now = self.clock()
-        day = logical_day(now, ZoneInfo(study.timezone), study.day_start_hour)
-        answered = await decks.answered(day.start, day.end)
-        tree = DeckTree(
-            StudyDeck(
-                deck_id=deck.deck_id,
-                parent_id=deck.parent_id,
-                new_per_day=deck.new_per_day,
-                reviews_per_day=deck.reviews_per_day,
-                new_answered=answered.get(deck.deck_id, Answered()).new,
-                reviews_answered=answered.get(deck.deck_id, Answered()).reviews,
-            )
-            for deck in await decks.limits()
-        )
-        return tree, Window(day.date, day.start, day.end, now + LEARN_AHEAD)
+            today = await today_of(decks, study, self.clock())
+            waiting = await decks.waiting(today.tree.decks(), today.window)
+        return sorted(_all_capped(today.tree, waiting).items())
 
     async def create(
         self, user_id: UUID, name: str, parent_id: UUID | None, preset_id: UUID | None

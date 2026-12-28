@@ -2,7 +2,7 @@
 
 HTTP API of myjcard, a personal spaced-repetition web app: notes, cards, FSRS and SM-2 scheduling, image and audio media, and an authenticated REST API. Python 3.13 and FastAPI.
 
-Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz`, the login (`/api/v1/auth/login`, `logout` and `me`), decks, study presets and note types (`/api/v1/decks`, `presets` and `note-types`), and notes, cards and search (`/api/v1/notes` and `cards`), logs JSON lines and answers every error as `application/problem+json`.
+Status: early. It serves `/api/v1/healthz`, `/api/v1/readyz`, the login (`/api/v1/auth/login`, `logout` and `me`), decks, study presets and note types (`/api/v1/decks`, `presets` and `note-types`), notes, cards and search (`/api/v1/notes` and `cards`), and study (`/api/v1/study`), logs JSON lines and answers every error as `application/problem+json`.
 
 ## Requirements
 
@@ -62,13 +62,22 @@ In production: `docker compose exec api myjcard-jobs create-user`.
 
 - `POST /decks/{id}/notes` sends every field of the note type by its name; `PATCH /notes/{id}` sends only the ones that change. Text is stored as written, with `\n` line breaks.
 - The first field may not repeat in another note of the same type (409 `duplicate_note`) unless the type allows duplicates.
-- A note has at most 100 cards and 50 tags. A change that would leave an existing card without front gives 422 `edit_empties_card`, with one entry per card; with `delete_cards: true` those cards and their history are deleted.
+- A note has at most 100 cards and 50 tags. A change that would leave an existing card without front gives 422 `edit_empties_card`, with one entry per card; repeat with the confirmed ids in `delete_cards`. Only listed cards whose fronts become empty are deleted with their history.
 - A note is rendered without a database connection; if its type or the note changes meanwhile, it is rendered again, at most 3 times, then 409 `conflict`.
+- Each card reports `buried` for the current study day, including on a retry.
 - `PATCH /cards/{id}` suspends, buries until the next study day, moves or resets a card. It needs the `version` of the card, which comes with its note.
 - `GET /notes?q=` takes words, `deck:`, `tag:`, `note:`, `is:new`, `is:due`, `is:suspended`, `has:image`, `has:audio` and `prop:lapses>3`, with `-` to negate and quotes to join words.
 - A search takes at most 3 s (422 `search_too_slow`) and one user runs two at a time; the next one waits up to 3 s, then 409 `conflict`.
 - A read with the session cookie from another site (`Sec-Fetch-Site` `cross-site` or `same-site`) gives 403 `origin_rejected`.
 - A change of a template or field name of a type with notes tries every note first, without locking; it takes at most 60 s (422 `note_type_too_large`) and one runs at a time.
+
+## Study
+
+- `GET /study/decks/{deck_id}/next` returns up to `limit` cards (20 unless asked, at most 50) with both sides, the CSS, the audio of each side, the seconds that each of the four answers would give and the counters of the deck. The batch also ends before its HTML and CSS pass 2,000,000 characters.
+- `POST /study/reviews` sends the `version` of the card as `card_version`: a card that was answered, moved, suspended, buried or reset since it was read is 409 `card_changed`. A repeat with the same `client_review_id` answers as the first time.
+- `POST /study/undo` takes back one answer of the current study day per call, and never one given before the card was reset.
+
+An answer must take under 150 ms at the 95th percentile with 100,000 cards. Run `uv run --frozen pytest tests/integration/test_study_speed.py -s` to see the timings.
 
 ## Recipes
 
@@ -108,7 +117,7 @@ The `db-*` recipes use `MYJCARD_MIGRATIONS_DATABASE_URL` against the local Postg
 - `release-please` keeps a release pull request open on `main`. Merging it creates the tag and publishes the signed image. It writes the version to `pyproject.toml`, `uv.lock` and `openapi.json`.
 - A change of the image or of the code it runs needs a commit type that releases: `feat`, `fix`, `perf`, `deps`, `refactor`, `build` or `revert`.
 - Dependabot proposes updates once they are 7 days old. Nothing merges on its own. Before merging a pull request that moves the `myjcard-ci` hook, look at the changes of that repository, because hooks run on your machine.
-- `hypothesis` stays at 6.155.7, its last pure-Python version, because the compiled module of later versions cannot be matched to the official source, so close the pull request that Dependabot opens to update it.
+- `hypothesis` stays at 6.155.7, its last pure-Python version, because the compiled module of later versions cannot be matched to the official source, so close the pull request that Dependabot opens to update it. An update that fixes a vulnerability is not closed like that: it is weighed case by case.
 
 ## Contributing
 
